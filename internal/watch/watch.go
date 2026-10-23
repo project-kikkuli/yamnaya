@@ -20,7 +20,13 @@ type Stats struct {
 	// changes counts the changes reported and the looks no notification could cover; touched is the count at each path's last.
 	changes uint64
 	touched map[string]uint64
+	// log lists the paths touched in order: log[i] is the one touched when changes became base+i+1.
+	log  []string
+	base uint64
 }
+
+// keepLog bounds the log of touched paths; a reader further behind than this looks at every path.
+const keepLog = 1 << 16
 
 func (s *Stats) touch(path string) {
 	s.changes++
@@ -28,6 +34,25 @@ func (s *Stats) touch(path string) {
 		s.touched = map[string]uint64{}
 	}
 	s.touched[path] = s.changes
+	s.log = append(s.log, path)
+	if len(s.log) > 2*keepLog {
+		drop := len(s.log) - keepLog
+		s.log, s.base = append([]string(nil), s.log[drop:]...), s.base+uint64(drop)
+	}
+}
+
+// Touched lists the paths the kernel reported, or that could not be watched, since Changes said stamp; complete is false
+// when the list no longer reaches back that far.
+func (s *Stats) Touched(stamp uint64) (paths []string, complete bool) {
+	if s == nil || s.k == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stamp < s.base || stamp > s.changes {
+		return nil, false
+	}
+	return append([]string(nil), s.log[stamp-s.base:]...), true
 }
 
 // Quiet reports whether every path was stat'd through the watch and none changed since Changes said stamp.

@@ -53,6 +53,10 @@ type Adapter struct {
 
 	discovering sync.Mutex
 	kept        map[int]*kept
+	// readers maps each path a kept read came from, and its directory, to the processes read from it; passed is the
+	// watch's change count when the last Discover began.
+	readers map[string]map[int]bool
+	passed  uint64
 	// collect gathers the paths one process's read stats, while Discover reads it.
 	collecting sync.Mutex
 	collect    []string
@@ -203,7 +207,6 @@ const discoverRecheck = 10 * time.Second
 type kept struct {
 	proc    proc.Proc
 	paths   []string
-	changes uint64
 	at      time.Time
 	until   time.Time
 	session core.Session
@@ -218,31 +221,73 @@ func (a *Adapter) Discover(procs []proc.Proc) []core.Session {
 	a.watchOnce.Do(func() { a.watch = watch.New() })
 	a.watch.Refresh()
 	changes := a.watch.Changes()
-	out := make([]core.Session, 0, len(procs))
-	next := make(map[int]*kept, len(procs))
-	for _, p := range procs {
-		if k, ok := a.kept[p.PID]; ok && slices.Equal(k.proc.Args, p.Args) && k.proc.TTY == p.TTY && k.proc.PPID == p.PPID &&
-			!now.Before(k.at) && now.Before(k.until) && a.watch.Quiet(k.paths, k.changes) {
-			next[p.PID] = k
-			out = append(out, k.session)
-			continue
-		}
-		a.collecting.Lock()
-		a.collect = []string{}
-		a.collecting.Unlock()
-		st, _, ok := a.stateAt(p.PID)
-		s := a.readFresh(p, st, ok, now)
-		a.collecting.Lock()
-		paths := a.collect
-		a.collect = nil
-		a.collecting.Unlock()
-		out = append(out, s)
-		if ok && a.watch.Watching() {
-			next[p.PID] = &kept{proc: p, paths: paths, changes: changes, at: now, until: flips(s, now, now.Add(discoverRecheck)), session: s}
+	touched, complete := a.watch.Touched(a.passed)
+	dirty := map[int]bool{}
+	for _, path := range touched {
+		for pid := range a.readers[path] {
+			dirty[pid] = true
 		}
 	}
-	a.kept = next
+	out := make([]core.Session, 0, len(procs))
+	next := make(map[int]*kept, len(procs))
+	if a.readers == nil {
+		a.readers = map[string]map[int]bool{}
+	}
+	for _, p := range procs {
+		k, ok := a.kept[p.PID]
+		if !ok || !complete || dirty[p.PID] || !slices.Equal(k.proc.Args, p.Args) || k.proc.TTY != p.TTY || k.proc.PPID != p.PPID ||
+			now.Before(k.at) || !now.Before(k.until) {
+			a.collecting.Lock()
+			a.collect = []string{}
+			a.collecting.Unlock()
+			st, _, stated := a.stateAt(p.PID)
+			s := a.readFresh(p, st, stated, now)
+			a.collecting.Lock()
+			paths := a.collect
+			a.collect = nil
+			a.collecting.Unlock()
+			out = append(out, s)
+			if ok {
+				a.read(p.PID, k.paths, false)
+			}
+			if !stated || !a.watch.Watching() {
+				continue
+			}
+			k = &kept{proc: p, paths: paths, at: now, until: flips(s, now, now.Add(discoverRecheck)), session: s}
+			a.read(p.PID, k.paths, true)
+		} else {
+			out = append(out, k.session)
+		}
+		next[p.PID] = k
+	}
+	for pid, k := range a.kept {
+		if next[pid] == nil {
+			a.read(pid, k.paths, false)
+		}
+	}
+	a.kept, a.passed = next, changes
 	return out
+}
+
+// read records, or forgets, that process pid was read from paths and their directories.
+func (a *Adapter) read(pid int, paths []string, from bool) {
+	note := func(path string) {
+		if from {
+			if a.readers[path] == nil {
+				a.readers[path] = map[int]bool{}
+			}
+			a.readers[path][pid] = true
+		} else if r := a.readers[path]; r != nil {
+			delete(r, pid)
+			if len(r) == 0 {
+				delete(a.readers, path)
+			}
+		}
+	}
+	for _, path := range paths {
+		note(path)
+		note(filepath.Dir(path))
+	}
 }
 
 // flips is the first moment after now the session's status, read from unchanged files, turns by time alone, no later than

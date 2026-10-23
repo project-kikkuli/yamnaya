@@ -258,7 +258,7 @@ func originHead(common string) string {
 
 // readGitFiles walks up to the nearest .git and reads its HEAD and commondir.
 func readGitFiles(dir string) (GitInfo, bool) {
-	dir, err := filepath.EvalSymlinks(dir)
+	dir, err := realDir(dir)
 	if err != nil {
 		return GitInfo{}, true
 	}
@@ -314,6 +314,37 @@ func ahead(dir, def string) int {
 	}
 	n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
 	return n
+}
+
+// realLinger is how long a directory's resolved path stands: links to checkouts are made once and seldom moved.
+const realLinger = 10 * time.Minute
+
+type realPath struct {
+	path string
+	at   time.Time
+}
+
+var (
+	realMu    sync.Mutex
+	realPaths = map[string]realPath{}
+)
+
+// realDir is filepath.EvalSymlinks of dir, resolved again after realLinger; a directory that is not there yet is looked for each time.
+func realDir(dir string) (string, error) {
+	now := time.Now()
+	realMu.Lock()
+	r, ok := realPaths[dir]
+	realMu.Unlock()
+	if ok && now.Sub(r.at) < realLinger {
+		return r.path, nil
+	}
+	path, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		realMu.Lock()
+		realPaths[dir] = realPath{path, now}
+		realMu.Unlock()
+	}
+	return path, err
 }
 
 type stableFile struct {
