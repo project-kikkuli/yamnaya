@@ -77,7 +77,8 @@ func TestChiefWorkspaceLaunchAndLegacyConversationMigration(t *testing.T) {
 			}
 			args, _, err := l.restart(rec, func(r *launch.Record) ([]string, error) { return resumeArgv(*r, "carry on") })
 			if err != nil {
-				t.Fatal(err)
+				pane, paneErr := l.srv.Pane(tmux.SessionName(rec.Key))
+				t.Fatalf("%v; pane after failed restart: %+v (%v); starting=%v", err, pane, paneErr, rec.Starting)
 			}
 			if !strings.Contains(strings.Join(args, " "), rec.Session) {
 				t.Fatalf("conversation lost: %v", args)
