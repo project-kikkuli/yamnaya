@@ -108,7 +108,7 @@ func notifyCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.C
 	cmd := &cobra.Command{
 		Use:   "notify",
 		Short: "Show where this host sends the owner's done and stuck notifications",
-		Long: "Show where this host sends the owner's done and stuck notifications. Only the host that carries the owner's relays sends them: " +
+		Long: "Show where this host sends the owner's done and stuck notifications. Only the host the owner sits at sends them, as ym owner-host shows: " +
 			"the desktop on macOS, plus a push topic and a command when set.",
 		Args: cobra.NoArgs,
 		RunE: with(func(e *env, cmd *cobra.Command, _ []string) error { return show(e, cmd.OutOrStdout()) }),

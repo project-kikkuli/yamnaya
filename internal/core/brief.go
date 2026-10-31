@@ -384,9 +384,9 @@ func BriefsURL() string {
 func BriefURL(id string) string { return BriefsURL() + "b/" + id }
 
 // BriefURL is the page of the brief id names here. On a host another host carries relays for, it names this host too, so the
-// same link opens on that host, whose ym serve shows this host's briefs at /b/<host>/<id>, and here.
+// same link opens on that host, whose ym serve shows this host's briefs at /b/<host>/<id>, and here; not on the owner's host.
 func (c *Core) BriefURL(id string) string {
-	if r, err := c.Store.RelaySelf(); err == nil && r.Name != "" {
+	if r, err := c.Store.RelaySelf(); err == nil && r.Name != "" && !c.ownerSetHere() {
 		return BriefURL(RemoteKey(r.Name, id))
 	}
 	return BriefURL(id)

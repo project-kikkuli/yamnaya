@@ -524,8 +524,8 @@ func (c *Core) inFlight(b Board, o Org, m Manager) bool {
 
 // NotifyOwner raises a desktop notification, once, for every goal that finished or got stuck.
 func (c *Core) NotifyOwner() error {
-	if self, err := c.Store.RelaySelf(); err != nil || c.Notify == nil && self.Courier == "" {
-		return err
+	if c.Notify == nil && c.OwnerAt() == "" {
+		return nil
 	}
 	events, err := c.Store.unnotified()
 	if err != nil {

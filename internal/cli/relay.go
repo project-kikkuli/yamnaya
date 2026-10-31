@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -29,8 +30,13 @@ func relayCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			if err != nil {
 				return err
 			}
+			out := cmd.OutOrStdout()
 			if self.Courier != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s carries this host's relays as %s; last at %s\n", self.Courier, self.Name, self.At.Local().Format(time.DateTime))
+				fmt.Fprintf(out, "%s carries this host's relays as %s; last at %s\n", self.Courier, self.Name, self.At.Local().Format(time.DateTime))
+			}
+			fmt.Fprintln(out, ownerLine(e.core))
+			if err := printVersions(e.core, out); err != nil {
+				return err
 			}
 			if len(pending) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "nothing waiting")
@@ -116,7 +122,70 @@ func relayHosts(c *core.Core) error {
 	for i, h := range hosts {
 		names[i] = h.Name
 	}
-	return c.SyncRelays(names, newRemoteHosts(names, 0, nil))
+	err = c.SyncRelays(names, newRemoteHosts(names, 0, nil))
+	return errors.Join(err, pushes.check(c, names))
+}
+
+// buildPush keeps the hosts this one carries on its own ym build, pushing to each host one at a time in the background.
+type buildPush struct {
+	mu      sync.Mutex
+	running map[string]bool
+	wg      sync.WaitGroup
+	push    func(host string) (string, error)
+	// again is how long a host that still runs another build after a push of this one waits for the next.
+	again time.Duration
+}
+
+var pushes = &buildPush{running: map[string]bool{}, push: pushBuild, again: 10 * time.Minute}
+
+// check pushes this host's build to each of hosts that last reported another, except the host carrying this one's relays, whose
+// own build this host runs.
+func (p *buildPush) check(c *core.Core, hosts []string) error {
+	versions, err := c.Store.HostVersions()
+	if err != nil {
+		return err
+	}
+	self, _ := c.Store.RelaySelf()
+	mine := sourceVersion()
+	for _, h := range hosts {
+		v, ok := versions[h]
+		if !ok || v.Seen.IsZero() || v.Version == mine || h == self.Courier {
+			continue
+		}
+		if v.PushedVersion == mine && time.Since(v.Pushed) < p.again {
+			continue
+		}
+		p.mu.Lock()
+		busy := p.running[h]
+		p.running[h] = true
+		p.mu.Unlock()
+		if busy {
+			continue
+		}
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			start := time.Now()
+			what, err := p.push(h)
+			c.Store.NotePush(h, mine, time.Now(), err)
+			p.mu.Lock()
+			delete(p.running, h)
+			p.mu.Unlock()
+			if c.Log == nil {
+				return
+			}
+			was := v.Version
+			if was == "" {
+				was = "a build too old to name itself"
+			}
+			if err != nil {
+				c.Log(fmt.Sprintf("ym: push of ym %s to %s, which runs %s, failed: %v", mine, h, was, err))
+				return
+			}
+			c.Log(fmt.Sprintf("ym: pushed ym %s to %s, which ran %s: %s in %s", mine, h, was, what, time.Since(start).Round(time.Second)))
+		}()
+	}
+	return nil
 }
 
 // exitFinal is ym's exit status for a refusal no later attempt changes, so a relay that ran the command ends instead of retrying;

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -180,7 +181,7 @@ func remoteInstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			host, out := args[0], cmd.OutOrStdout()
 			start := time.Now()
-			probe, err := exec.Command(sshBin(), host, "uname -m; sha256sum "+remoteBin+" 2>/dev/null; true").Output()
+			probe, err := exec.Command(sshBin(), host, probeScript).Output()
 			if exit, ok := err.(*exec.ExitError); ok {
 				return fmt.Errorf("ssh %s: %w: %s", host, err, bytes.TrimSpace(exit.Stderr))
 			} else if err != nil {
@@ -189,31 +190,17 @@ func remoteInstallCmd() *cobra.Command {
 			if err := rememberHost(host); err != nil {
 				return err
 			}
-			lines := strings.Fields(string(probe))
-			if len(lines) == 0 {
-				return fmt.Errorf("ssh %s uname -m printed nothing", host)
-			}
-			arch, err := goArch(lines[0])
+			goos, arch, bin, current, err := hostBuild(probe)
 			if err != nil {
 				return err
 			}
-			bin, err := buildFor("linux", arch)
-			if err != nil {
-				return err
-			}
-			sum := sha256.Sum256(bin)
-			current := len(lines) > 1 && lines[1] == hex.EncodeToString(sum[:])
 			setup := `mkdir -p ~/.local/bin && ` +
 				`{ bash -lc 'command -v ym' >/dev/null 2>&1 || { f=~/.profile; [ -f ~/.bash_profile ] && f=~/.bash_profile; printf '\n[ -d "$HOME/.local/bin" ] && PATH="$HOME/.local/bin:$PATH"\n' >> "$f"; }; } && ` +
 				remoteBin + ` install --statusline && { ` + remoteBin + ` service keep || ` + remoteBin + ` service ensure; }`
 			var stdin io.Reader
 			if !current {
-				var gz bytes.Buffer
-				w, _ := gzip.NewWriterLevel(&gz, gzip.BestSpeed)
-				w.Write(bin)
-				w.Close()
-				stdin = &gz
-				setup = `mkdir -p ~/.local/bin && gzip -dc > ~/.local/bin/ym.new && chmod 755 ~/.local/bin/ym.new && mv ~/.local/bin/ym.new ` + remoteBin + ` && ` + setup
+				stdin = gzipped(bin)
+				setup = copyScript + ` && ` + setup
 			}
 			c := exec.Command(sshBin(), host, setup)
 			c.Stdin, c.Stdout, c.Stderr = stdin, out, cmd.ErrOrStderr()
@@ -224,10 +211,83 @@ func remoteInstallCmd() *cobra.Command {
 			if current {
 				verb = "already current"
 			}
-			fmt.Fprintf(out, "ym linux/%s %s on %s in %s; run it with: ym remote %s\n", arch, verb, host, time.Since(start).Round(100*time.Millisecond), host)
+			fmt.Fprintf(out, "ym %s/%s %s on %s in %s; run it with: ym remote %s\n", goos, arch, verb, host, time.Since(start).Round(100*time.Millisecond), host)
 			return nil
 		},
 	}
+}
+
+// probeScript prints a host's kernel and machine, then the sha256 of the ym there when it has one.
+const probeScript = "uname -sm; { sha256sum " + remoteBin + " || shasum -a 256 " + remoteBin + "; } 2>/dev/null; true"
+
+// copyScript puts the gzipped ym on stdin at remoteBin in one rename, so a ym serve running the old one sees one change.
+const copyScript = `mkdir -p ~/.local/bin && gzip -dc > ~/.local/bin/ym.new && chmod 755 ~/.local/bin/ym.new && mv ~/.local/bin/ym.new ` + remoteBin
+
+// hostBuild is this ym built for the host probeScript described, and whether that host's ym is exactly it already.
+func hostBuild(probe []byte) (goos, arch string, bin []byte, current bool, err error) {
+	f := strings.Fields(string(probe))
+	if len(f) < 2 {
+		return "", "", nil, false, fmt.Errorf("uname -sm printed %q", bytes.TrimSpace(probe))
+	}
+	if goos, err = goOS(f[0]); err != nil {
+		return "", "", nil, false, err
+	}
+	if arch, err = goArch(f[1]); err != nil {
+		return "", "", nil, false, err
+	}
+	if bin, err = buildFor(goos, arch); err != nil {
+		return "", "", nil, false, err
+	}
+	sum := sha256.Sum256(bin)
+	return goos, arch, bin, len(f) > 2 && f[2] == hex.EncodeToString(sum[:]), nil
+}
+
+func gzipped(bin []byte) io.Reader {
+	var gz bytes.Buffer
+	w, _ := gzip.NewWriterLevel(&gz, gzip.BestSpeed)
+	w.Write(bin)
+	w.Close()
+	return &gz
+}
+
+// pushBuild copies this ym's build to host's ~/.local/bin/ym and changes nothing else there; the host's ym serve restarts into it.
+func pushBuild(host string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	run := func(stdin io.Reader, script string) ([]byte, error) {
+		c := exec.CommandContext(ctx, sshBin(), append(sshArgs(host, "-o", "BatchMode=yes"), script)...)
+		c.WaitDelay = time.Second
+		c.Stdin = stdin
+		var errb bytes.Buffer
+		c.Stderr = &errb
+		out, err := c.Output()
+		if err != nil {
+			return nil, sshErr(err, errb.Bytes())
+		}
+		return out, nil
+	}
+	probe, err := run(nil, probeScript)
+	if err != nil {
+		return "", err
+	}
+	goos, arch, bin, current, err := hostBuild(probe)
+	if err != nil || current {
+		return "already current", err
+	}
+	if _, err := run(gzipped(bin), copyScript); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("copied ym %s/%s", goos, arch), nil
+}
+
+func goOS(kernel string) (string, error) {
+	switch kernel {
+	case "Linux":
+		return "linux", nil
+	case "Darwin":
+		return "darwin", nil
+	}
+	return "", fmt.Errorf("unsupported host system %q", kernel)
 }
 
 func goArch(machine string) (string, error) {

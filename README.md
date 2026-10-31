@@ -530,7 +530,8 @@ Agent questions, manager answers and other automated instructions are durable su
 | Usage | `ym usage [--top N]` / `ym limits` / `ym health` | spend, limit windows, weekly item health |
 | Drift | `ym health drift [--since D] [file...]` | replay this machine's transcripts and list each time an agent was busy going nowhere |
 | Hosts | `ym remote install <host>` / `ym remote <host> [args]` / `ym remote rename <host> [nickname]` / `ym remote forget <host>` | see Remote hosts |
-| | `ym relay [drop <seq>]` | what this host still has to carry, or stop carrying a refused one |
+| | `ym relay [drop <seq>]` | what this host still has to carry, or stop carrying a refused one; also where the owner sits and each host's ym build |
+| | `ym owner-host [host\|self\|none]` | show or set the host the owner sits at, the only one that raises the owner's notifications |
 | | `ym remote repair <host>` / `ym repair` | check and fix the way to a host / ym on this host, ending in one line saying what to do |
 | Setup | `ym install [--statusline]` / `ym update [branch-or-commit]` | link the skill / build and install ym from its repository's default branch, or the given branch or commit; a running board restarts into it |
 | | `ym service status\|restart\|keep\|unkeep` / `ym docs [connect <email>]` | background service / Notion |
@@ -557,7 +558,7 @@ You never need these commands by hand: `ym` opens the board, and every one of th
 | `ym switch --to` / `--profile` | `T` / `B` on the session |
 | `ym profiles`, `add`, `login`, `default`, `remove` | `B` |
 | `ym launched`, `ym revive` | `E`; `enter` on an exited row also revives |
-| `ym remote <host>`, `ym remote install`, `ym remote rename`, `ym remote forget`, `ym remote repair`, `ym relay`, `ym relay drop` | `H` |
+| `ym remote <host>`, `ym remote install`, `ym remote rename`, `ym remote forget`, `ym remote repair`, `ym relay`, `ym relay drop`, `ym owner-host` | `H` |
 | `ym service status`, `restart`, `keep`, `unkeep`, `ym docs`, `ym docs connect`, `ym goal authority`, `ym update`, `ym repair` | `Y` |
 | `ym usage`, `ym limits` | `U` |
 | `ym health`, `ym health drift`, `ym slot --status` | `h` |

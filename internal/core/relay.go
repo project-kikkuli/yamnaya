@@ -127,6 +127,8 @@ type RelaySync struct {
 	Usage *RelayUsage `json:"usage,omitempty"`
 	// Reports are the other hosts' reports the caller holds, by the name it holds each under.
 	Reports map[string]RelayUsage `json:"reports,omitempty"`
+	// Version names the caller's ym build.
+	Version string `json:"version,omitempty"`
 }
 
 // RelayReply is what the called host still has to carry, by its own seq.
@@ -142,6 +144,8 @@ type RelayReply struct {
 	ItemSnapshots map[string]ItemSnapshot `json:"item_snapshots,omitempty"`
 	// Reports are the other hosts' reports this host holds, by the name it holds each under.
 	Reports map[string]RelayUsage `json:"reports,omitempty"`
+	// Version names the called host's ym build.
+	Version string `json:"version,omitempty"`
 }
 
 // RelayRef names a relay on every host it passes through.
@@ -552,6 +556,9 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 		if err := c.Store.setRelaySelf(RelaySelf{Name: req.As, Courier: req.From, Peers: req.Peers, At: c.now()}); err != nil {
 			return RelayReply{}, err
 		}
+		if err := c.Store.SeeVersion(req.From, req.Version, c.now()); err != nil {
+			return RelayReply{}, err
+		}
 	}
 	if req.From != "" {
 		machine := req.ItemSnapshots[req.From].Machine
@@ -598,7 +605,7 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 	launches, launchErr := c.Store.pendingLaunches()
 	snapshots, snapshotErr := c.itemSnapshots()
 	reports, reportErr := c.calledReports()
-	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
+	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports, Version: c.version()}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
 }
 
 // SyncRelays carries relays between this host and each host it reaches: what is due there goes out, what that host holds comes back
@@ -643,12 +650,15 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err != nil {
 			return err
 		}
-		reply, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: mine, Ack: []int64{}, ItemSnapshots: snapshots, Usage: usage, Reports: reports})
+		reply, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: mine, Ack: []int64{}, ItemSnapshots: snapshots, Usage: usage, Reports: reports, Version: c.version()})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("relay %s: %w", h, err))
 			continue
 		}
 		if err := c.keepItemSnapshots(h, reply.ItemSnapshots); err != nil {
+			return err
+		}
+		if err := c.Store.SeeVersion(h, reply.Version, c.now()); err != nil {
 			return err
 		}
 		if err := c.keepReports(reply.Reports); err != nil {
@@ -697,11 +707,18 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err != nil {
 			return err
 		}
-		if _, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: []Relay{}, Ack: ack, Refused: failed, Done: done, ItemSnapshots: snapshots}); err != nil {
+		if _, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: []Relay{}, Ack: ack, Refused: failed, Done: done, ItemSnapshots: snapshots, Version: c.version()}); err != nil {
 			errs = append(errs, fmt.Errorf("relay %s: %w", h, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (c *Core) version() string {
+	if c.Version == nil {
+		return ""
+	}
+	return c.Version()
 }
 
 // Receive acts on every relay addressed to this host and keeps the rest to carry on; one already acted on does nothing again. It
@@ -954,7 +971,11 @@ func (c *Core) actOn(b Board, berr error, r Relay) error {
 		if err := unmarshal(r.Body, &n); err != nil {
 			return err
 		}
-		return c.notify(strings.Replace(n.Title, "ym: ", "ym: "+r.Origin+" ", 1), n.Body)
+		title := strings.Replace(n.Title, "ym: ", "ym: "+r.Origin+" ", 1)
+		if c.OwnerAt() == r.Origin {
+			return c.notifyHere(title, n.Body)
+		}
+		return c.notify(title, n.Body)
 	case RelayResult:
 		var ref RelayRef
 		if err := unmarshal(r.Body, &ref); err != nil {
@@ -1028,11 +1049,15 @@ func (c *Core) digestChiefs(o Org, t relayTell) error {
 	return nil
 }
 
-// notify raises the owner's desktop notification here, or relays it to the host that carries this one's relays, where the owner sits.
+// notify raises the owner's notification here when the owner sits here, else relays it to the host the owner sits at.
 func (c *Core) notify(title, body string) error {
-	if r, err := c.Store.RelaySelf(); err == nil && r.Courier != "" {
-		return c.Relay(r.Courier, RelayNotify, relayNotify{Title: title, Body: body})
+	if at := c.OwnerAt(); at != "" {
+		return c.Relay(at, RelayNotify, relayNotify{Title: title, Body: body})
 	}
+	return c.notifyHere(title, body)
+}
+
+func (c *Core) notifyHere(title, body string) error {
 	if c.Notify == nil {
 		return nil
 	}

@@ -93,6 +93,9 @@ func (s *Store) ForgetHost(host string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if _, err := s.db.Exec(`DELETE FROM ym_host_versions WHERE host=?`, host); err != nil {
+		return false, err
+	}
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, err

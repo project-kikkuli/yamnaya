@@ -28,6 +28,7 @@ var Commands = map[string]string{
 	"ym repair":           "Y",
 	"ym relay":            "H",
 	"ym relay drop":       "H",
+	"ym owner-host":       "H",
 	"ym service status":   "Y",
 	"ym service restart":  "Y",
 	"ym service keep":     "Y",
