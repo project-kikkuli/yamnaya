@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv(endHelper) != "" {
+		runEndHelper()
+		os.Exit(0)
+	}
 	isolated = os.Getenv(isolatedEnv)
 	os.Unsetenv(isolatedEnv)
 	if isolated != "" {
