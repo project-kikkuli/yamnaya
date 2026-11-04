@@ -46,7 +46,7 @@ const (
 	// EventRelayed is a ym command another host relayed here, with what it printed; EventRelayFailed is one that failed.
 	EventRelayed     = "relayed"
 	EventRelayFailed = "relay-failed"
-	// EventIdleAgain is an agent's idle reply that adds nothing to its last: no commit, no ask, a repeat or a still-waiting note.
+	// EventIdleAgain is an agent's idle reply that adds nothing to its last: no commit, no ask, no new failure or request to decide, a repeat or a still-waiting note. Its payload says why it was counted.
 	EventIdleAgain = "idle-again"
 	// EventGoalClosed is a chief or the owner closing a goal: its disposition, reason, actor and still open pull requests.
 	EventGoalClosed = "goal-closed"
