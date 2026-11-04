@@ -25,7 +25,7 @@ func (c *Core) noticeExits(b Board, o Org) error {
 		if l.Switching != nil && l.Switching.Stopped {
 			continue
 		}
-		text := fmt.Sprintf("agent %s stopped: its process %s. Recoverable: ym revive %s. Exited, cleaned up; ym removes %s and keeps any work no remote holds.",
+		text := fmt.Sprintf("agent %s stopped: its process %s. Recoverable: ym revive %s. Exited, cleaned up; ym keeps any work no remote holds and removes %s, unless it holds what gc would keep.",
 			Short(l.Session), exitText(l.State), l.Key, l.Path)
 		if err := c.noticeAgent(b, o, l.Session, EventAgentStopped, text, "exit\x00"+l.Session+"\x00"+l.State); err != nil {
 			return err
