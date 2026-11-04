@@ -14,7 +14,7 @@ func (c *Core) Loop(b Board) error {
 	var errs []error
 	c.watchCold(b)
 	c.trackRunning(b)
-	for _, step := range []func(Board) error{c.ForwardIdle, c.Notice, c.NoticeDrift, c.Supervise, c.ReviveWork, c.Wake, c.reportCold, c.archiveDone} {
+	for _, step := range []func(Board) error{c.ForwardIdle, c.Notice, c.NoticeDrift, c.Supervise, c.ReviveWork, c.watchRelays, c.Wake, c.reportCold, c.archiveDone} {
 		errs = append(errs, step(b))
 	}
 	return errors.Join(append(errs, c.NotifyOwner())...)
@@ -465,8 +465,8 @@ func (c *Core) UpdateGoal(session, line string) (GoalEvent, error) {
 	return e, err
 }
 
-// inFlight reports whether anything of m's is still moving on its own: an agent that is not hung, or a subagent of one, working or just launched, a pull request with CI
-// still running, a wake set, or an open ask one of its sessions filed.
+// inFlight reports whether anything of m's is still moving on its own: an agent that is not hung, or a subagent of one, working or just launched, a session holding or
+// waiting for a slot or lane, a session waiting out a usage limit, a pull request with CI still running, a wake set, or an open ask one of its sessions filed.
 func (c *Core) inFlight(b Board, o Org, m Manager) bool {
 	statuses, _ := c.Store.PRStatuses()
 	if tracked, err := c.Store.GoalPRs(); err == nil {
@@ -481,8 +481,11 @@ func (c *Core) inFlight(b Board, o Org, m Manager) bool {
 		if !mine(s.Key()) {
 			continue
 		}
+		if s.Slot || c.limited(b, s) {
+			return true
+		}
 		starting := s.Status == Unknown && s.PID > 0 && s.Result == ""
-		if s.Key() != m.Session && (s.Status == Busy || s.Status == Waiting || s.Status == Onboarding || starting) && !s.Hung(c.now(), c.Woke) {
+		if s.Key() != m.Session && s.QuotaAt.IsZero() && (s.Status == Busy || s.Status == Waiting || s.Status == Onboarding || starting) && !s.Hung(c.now(), c.Woke) {
 			return true
 		}
 		for _, member := range s.Crew {

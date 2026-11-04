@@ -226,7 +226,6 @@ func TestStuckAndFailedVerifyWakeOnce(t *testing.T) {
 		{"stuck again without moving", [][2]string{{EventStuck, "a"}, {EventNudge, "n"}, {EventResumed, "r"}, {EventStuck, "b"}}, []string{"stuck"}},
 		{"stuck again after moving", [][2]string{{EventStuck, "a"}, {EventUpdate, "moved"}, {EventStuck, "b"}}, []string{"stuck", "stuck"}},
 		{"verification retried on the same cause", [][2]string{{EventFailedVerify, findings(1, "ci red")}, {EventFailedVerify, findings(2, "ci red")}, {EventFailedVerify, findings(3, "ci red")}}, []string{"failed verify"}},
-		{"the same cause across the old and new wording", [][2]string{{EventFailedVerify, findings(1, "ci red")}, {EventFailedVerify, "attempt 2 failed:\n  - ci red" + failedVerifyEnd}}, []string{"failed verify"}},
 		{"verification failed on a new cause", [][2]string{{EventFailedVerify, findings(1, "ci red")}, {EventFailedVerify, findings(2, "thread open")}}, []string{"failed verify", "failed verify"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

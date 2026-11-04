@@ -176,6 +176,15 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 		return !strings.HasPrefix(e.Payload, "assignment "), nil
 	case EventAgentSwollen:
 		return c.swollenActionNeeded(b, e)
+	case EventAgentLimited:
+		parts := strings.Split(e.Key, "\x00")
+		if len(parts) != 3 {
+			return false, nil
+		}
+		s, ok := b.Session(parts[1])
+		return ok && c.limited(b, s), nil
+	case EventRelayStalled:
+		return c.relayStallCurrent(e.Key)
 	case EventAgentAdrift:
 		return c.driftActionNeeded(b, e)
 	case EventAgentStopped, EventAgentHung, EventAgentOnboarding, EventResumeFailed:
@@ -528,7 +537,7 @@ func (c *Core) DispatchActions(b Board) error {
 			}
 		}
 		s, ok := c.reach(b, session)
-		if !ok || s.Status != Idle || s.Prompt != nil || s.Paused || len(s.Copies) > 1 || used[session] {
+		if !ok || s.Status != Idle || s.Prompt != nil || s.Paused || len(s.Copies) > 1 || used[session] || c.limited(b, s) {
 			continue
 		}
 		if err := c.dispatchNativeActions(b, o, s, a, actions); err != nil {
