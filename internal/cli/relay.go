@@ -112,7 +112,7 @@ func snapshotReport(dir string) *core.RelayUsage {
 	return &core.RelayUsage{Machine: j.Machine, Ready: f.Ready, At: f.At, Limits: f.Limits, Today: f.Today, Week: f.Week}
 }
 
-// relayHosts carries relays between this host and every host ym remote reached.
+// relayHosts carries relays between this host and every host ym remote reached that is due a round trip.
 func relayHosts(c *core.Core) error {
 	hosts, err := c.Store.KnownHosts()
 	if err != nil || len(hosts) == 0 {
@@ -122,8 +122,61 @@ func relayHosts(c *core.Core) error {
 	for i, h := range hosts {
 		names[i] = h.Name
 	}
-	err = c.SyncRelays(names, newRemoteHosts(names, 0, nil))
-	return errors.Join(err, pushes.check(c, names))
+	due := relayBackoff.due(names, time.Now())
+	if len(due) == 0 {
+		return nil
+	}
+	r := newRemoteHosts(due, 0, nil)
+	r.synced = func(host string, err error) { relayBackoff.note(host, err, time.Now()) }
+	err = c.SyncRelays(due, r)
+	return errors.Join(err, pushes.check(c, due))
+}
+
+const (
+	// relayRetry is how long a host ssh could not reach waits for its next round trip after its first failure; each failure in a
+	// row doubles it, up to relayRetryMax.
+	relayRetry    = 2 * time.Minute
+	relayRetryMax = 30 * time.Minute
+)
+
+// hostBackoff spaces out round trips to hosts ssh cannot reach, so a dark host costs one ssh timeout per wait instead of holding
+// every serve cycle for it. A host that answers is due every cycle again.
+type hostBackoff struct {
+	mu    sync.Mutex
+	fails map[string]int
+	next  map[string]time.Time
+}
+
+var relayBackoff = &hostBackoff{fails: map[string]int{}, next: map[string]time.Time{}}
+
+// due is hosts without the ones still waiting out a failure.
+func (h *hostBackoff) due(hosts []string, now time.Time) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, host := range hosts {
+		if !now.Before(h.next[host]) {
+			out = append(out, host)
+		}
+	}
+	return out
+}
+
+// note records how a round trip to host went: unreachable pushes its next one out, anything else makes it due again.
+func (h *hostBackoff) note(host string, err error, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !errors.Is(err, core.ErrUnreachable) {
+		delete(h.fails, host)
+		delete(h.next, host)
+		return
+	}
+	h.fails[host]++
+	wait := relayRetryMax
+	if n := h.fails[host] - 1; n < 5 && relayRetry<<n < relayRetryMax {
+		wait = relayRetry << n
+	}
+	h.next[host] = now.Add(wait)
 }
 
 // buildPush keeps the hosts this one carries on its own ym build, pushing to each host one at a time in the background.

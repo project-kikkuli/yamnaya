@@ -45,6 +45,8 @@ type remoteHosts struct {
 	// held is the last snapshot read from each host; stored finds one an earlier process kept, nil when none is kept.
 	held   map[string]heldBoard
 	stored func(host string) []byte
+	// synced hears how each relay round trip went, nil when nothing listens.
+	synced func(host string, err error)
 }
 
 // heldBoard is a host's snapshot as printed, and parsed once read in this process.
@@ -361,6 +363,9 @@ func (r *remoteHosts) Sync(host string, req core.RelaySync) (core.RelayReply, er
 		return core.RelayReply{}, err
 	}
 	out, err := r.call(host, raw, "relay", "sync")
+	if r.synced != nil {
+		r.synced(host, err)
+	}
 	if err != nil {
 		return core.RelayReply{}, err
 	}
