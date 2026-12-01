@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -120,19 +121,20 @@ func (e *env) shown(id string) string {
 	return o.ShownOf(id)
 }
 
-// goalArgs takes the ask as one quoted argument, so a subcommand this ym does not have is refused rather than started as a goal.
+// goalArgs takes the ask as one quoted argument, so a subcommand this ym does not have is refused rather than started as a goal. A
+// single word before any -- reads as a mistyped subcommand; after -- it is an ask.
 func goalArgs(cmd *cobra.Command, args []string) error {
-	if len(args) == 1 {
-		return nil
-	}
 	if len(args) == 0 {
 		return errors.New(`a goal needs the ask in your words: ym goal "<ask>"`)
+	}
+	if len(args) == 1 && (cmd.ArgsLenAtDash() == 0 || strings.ContainsFunc(args[0], unicode.IsSpace)) {
+		return nil
 	}
 	var subs []string
 	for _, c := range cmd.Commands() {
 		subs = append(subs, c.Name())
 	}
-	return fmt.Errorf(`ym goal has no subcommand %q (it has %s); to start a goal, quote the whole ask: ym goal "<ask>"`, args[0], strings.Join(subs, ", "))
+	return fmt.Errorf(`ym goal has no subcommand %q (it has %s); to start a goal, quote the whole ask: ym goal "<ask>", or ym goal -- <ask> for a one-word ask`, args[0], strings.Join(subs, ", "))
 }
 
 // harnessFlag is the harness --codex picks, empty for the default.
