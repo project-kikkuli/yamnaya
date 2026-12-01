@@ -125,7 +125,7 @@ func TestRejectedAndUncertainActionsNeedExplicitRecovery(t *testing.T) {
 func TestBookkeepingAndResolvedEvidenceNeverActivateAModel(t *testing.T) {
 	w := newOrgWorld(t)
 	g, m := w.goal(t, "repair importer", "/repo/august")
-	for _, kind := range []string{EventIdleAgain, EventUpdate, EventPROpened, EventCIGreen, EventMerged, EventDone, EventVerified, EventAdopted, EventRefreshed, EventResumed, EventMachineThrottled, EventNudge} {
+	for _, kind := range []string{EventIdleAgain, EventUpdate, EventPROpened, EventCIGreen, EventMerged, EventDone, EventVerified, EventAdopted, EventResumed, EventMachineThrottled, EventNudge} {
 		t.Run(kind, func(t *testing.T) {
 			needed, err := w.core.eventActionNeeded(w.board(t), w.board(t).Org, GoalEvent{Goal: g.ID, Kind: kind, Payload: "status changed"})
 			if err != nil || needed {

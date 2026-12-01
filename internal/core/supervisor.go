@@ -402,7 +402,7 @@ func supervisorFingerprint(view SupervisorView) (string, error) {
 		}
 		if e.Latest != nil {
 			switch e.Latest.Kind {
-			case EventIdleAgain, EventNudge, EventRefreshed, EventMachineThrottled, EventRelayed, EventTimer:
+			case EventIdleAgain, EventNudge, EventMachineThrottled, EventRelayed, EventTimer:
 			default:
 				s.Event = e.Latest.Seq
 			}
@@ -427,7 +427,7 @@ func supervisorLatest(feed Feed) *GoalEvent {
 	}
 	for _, e := range events {
 		switch e.Kind {
-		case EventIdleAgain, EventNudge, EventRefreshed, EventMachineThrottled, EventRelayed, EventTimer:
+		case EventIdleAgain, EventNudge, EventMachineThrottled, EventRelayed, EventTimer:
 			continue
 		}
 		if latest == nil || e.Seq > latest.Seq {

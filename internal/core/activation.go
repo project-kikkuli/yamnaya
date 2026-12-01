@@ -97,7 +97,7 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 		return false, nil
 	}
 	switch e.Kind {
-	case EventIdleAgain, EventUpdate, EventPROpened, EventPRTouched, EventCIGreen, EventMerged, EventClosed, EventDone, EventVerified, EventVerifying, EventAdopted, EventRefreshed, EventResumed, EventWorkResumed, EventMachineThrottled, EventNudge, EventRelayed, EventGoalClosed, EventGoalArchived, EventSteered:
+	case EventIdleAgain, EventUpdate, EventPROpened, EventPRTouched, EventCIGreen, EventMerged, EventClosed, EventDone, EventVerified, EventVerifying, EventAdopted, EventResumed, EventWorkResumed, EventMachineThrottled, EventNudge, EventRelayed, EventGoalClosed, EventGoalArchived, EventSteered:
 		return false, nil
 	case EventAsked:
 		return false, nil
