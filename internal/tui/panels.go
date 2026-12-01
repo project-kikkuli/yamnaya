@@ -77,7 +77,6 @@ type settingsData struct {
 	loaded          bool
 	service         map[string]any
 	docs            string
-	cap             int64
 	authority       map[string]bool
 	err             error
 }
@@ -287,7 +286,7 @@ func (m Model) panelView() viewPage {
 	b := viewPage{}
 	rows, _ := m.panelRows()
 	sub := map[panelKind]string{panelSupervisors: "independent context, attachments and evidence; execution keeps its own reporting lines", panelProfiles: "every Claude and Codex login on every host, with its limit windows",
-		panelHosts: "every remembered host and what this host still carries to them", panelSettings: "supervisor recovery, queued launches, MCP connections, ym serve, Notion inbox, context cap, merge authority", panelMCP: "native servers by host and login; inventory never starts servers",
+		panelHosts: "every remembered host and what this host still carries to them", panelSettings: "supervisor recovery, queued launches, MCP connections, ym serve, Notion inbox, merge authority", panelMCP: "native servers by host and login; inventory never starts servers",
 		panelLaunched: "what ym launched, every ended session or closed or killed goal ym revive brings back, and every other conversation to resume"}[m.pn.kind]
 	b.WriteString(pal.bold.Render(" "+panelTitles[m.pn.kind]) + pal.dim.Render("  "+sub) + "\n")
 	if t := m.pn.target; t != nil && m.pn.kind == panelProfiles {
@@ -647,7 +646,7 @@ func (m Model) hostRows() ([]prow, []pdo) {
 	return rows, []pdo{add}
 }
 
-// loadSettings reads ym serve's status, Notion's, the context cap and merge authority off the board.
+// loadSettings reads ym serve's status, Notion's and merge authority off the board.
 func (m Model) loadSettings() tea.Cmd {
 	run, st := m.pn.run, m.core.Store
 	hosts := m.recoveryHosts()
@@ -659,13 +658,12 @@ func (m Model) loadSettings() tea.Cmd {
 		}
 		docs, docsErr := run("", "", "docs")
 		d.docs, _, _ = strings.Cut(docs, "\n")
-		var capErr, authErr error
+		var authErr error
 		if st != nil {
-			d.cap, capErr = st.ContextCap()
 			d.authority, authErr = st.Authority()
 		}
 		d.loadRecovery(st, hosts)
-		d.err = errors.Join(err, docsErr, capErr, authErr)
+		d.err = errors.Join(err, docsErr, authErr)
 		return settingsMsg(d)
 	}
 }
@@ -734,24 +732,6 @@ func (m Model) settingRows() ([]prow, []pdo) {
 				return m, m.runYM("panel:set:docs", "connecting Notion", "connect", "", token+"\n", "docs", "connect", email)
 			})
 			return m, nil
-		})
-		return m, nil
-	}}}})
-	rows = append(rows, prow{text: ""}, prow{text: pal.bold.Render("context cap")})
-	limit := "off: ym never restarts managers and chiefs for their context"
-	if d.cap > 0 {
-		limit = core.Kilo(d.cap) + " tokens: an idle manager or chief past it restarts fresh from its brief when a wake is due"
-	}
-	rows = append(rows, prow{text: limit, key: "panel:set:cap", does: []pdo{{"enter", "change it", func(m Model) (tea.Model, tea.Cmd) {
-		initial := "off"
-		if d.cap > 0 {
-			initial = core.Kilo(d.cap)
-		}
-		m.askLine("context cap (100000, 150k, 1.5M or off)", initial, false, func(m Model, text string) (tea.Model, tea.Cmd) {
-			if text == "" {
-				return m, nil
-			}
-			return m, m.runYM("panel:set:cap", "setting the cap", "context cap", "", "", "goal", "context-cap", text)
 		})
 		return m, nil
 	}}}})

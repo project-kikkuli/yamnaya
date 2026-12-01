@@ -1431,7 +1431,7 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
                 host; below, what this host still carries to them, x stops carrying one
    Y            settings: r repairs ym on this host (root-owned files and processes, stray serves, launchd,
                 dead sockets, stale relays and locks; what needs sudo is shown), restart ym serve, keep it running
-                across reboots or stop, MCP connections, Notion discussion inbox (the token is typed hidden), the context cap, which
+                across reboots or stop, MCP connections, Notion discussion inbox (the token is typed hidden), which
                 repositories' managers may merge, update ym
    space f pgdown, b pgup
                 page down or up in an agent's page or a text page

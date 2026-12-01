@@ -118,7 +118,6 @@ func TestPanelActionsRunTheCommandTheCLIRuns(t *testing.T) {
 		{"unkeep ym serve", "Y", "kept running", []string{"enter"}, ymCall{args: []string{"service", "unkeep"}}},
 		{"connect Notion with the token on stdin", "Y", `{"running"`, append(append(append([]string{"enter"}, typed("me@x.io")...), "enter"), append(typed("secret_tok"), "enter")...),
 			ymCall{stdin: "secret_tok\n", args: []string{"docs", "connect", "me@x.io"}}},
-		{"set the context cap", "Y", "tokens", append(append([]string{"enter", "ctrl+u"}, typed("200k")...), "enter"), ymCall{args: []string{"goal", "context-cap", "200k"}}},
 		{"clear a repository for merges", "Y", "add a repository", append(append([]string{"enter"}, typed("yamnaya")...), "enter"), ymCall{args: []string{"goal", "authority", "yamnaya", "--merge"}}},
 		{"update ym", "Y", "update ym", []string{"enter", "y"}, ymCall{args: []string{"update"}}},
 		{"revive an exited launch", "E", "fix-login", []string{"enter"}, ymCall{args: []string{"revive", "fix-login"}}},

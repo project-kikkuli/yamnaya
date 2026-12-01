@@ -283,7 +283,7 @@ func TestStaleBriefsStayVisibleWithoutActivatingManagers(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			w.clock = w.clock.Add(BriefGrace + time.Minute)
+			w.clock = w.clock.Add(6 * time.Minute)
 			b := w.board(t)
 			if err = w.core.watchBriefs(b, b.Org); err != nil {
 				t.Fatal(err)

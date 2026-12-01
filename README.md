@@ -38,7 +38,6 @@ Press `o` on the goal to open the manager and talk to it like any session.
 - **Goal**: one ask, in your words. States: moving, quiet, adrift (its manager or an agent is busy going nowhere), down (manager died, being relaunched), verifying, stuck, done.
 - **Names**: every goal and chief has a kebab-case name, unique on its host, that the board, briefs (`/b/<name>`), items, wakes and the feed show. `ym goal` asks a small Claude model to turn the ask into 2 to 4 words (the ask's first words when it cannot); `--name` picks one. A goal's manager goes by its goal's name. `ym goal rename <goal|chief> <name>`, or `N` on its row, renames it; its `goalN` or `mgrN` id still works everywhere a name does. Legacy names remain until explicitly renamed; service startup does not invoke a naming model.
 - **Manager**: an interactive Claude session, or Codex with `ym goal --codex` (`tab` on the board), with a persistent identity. If its session dies, ym relaunches it with its prompt, its brief and every event it missed. It starts agents with `ym new`, which links them under it.
-- **Context**: managers and chiefs past their context cap restart from persisted briefs and current state when actionable work is pending. Bookkeeping events do not cause a restart or a request to rewrite a brief. Agents are not restarted for their context.
 - **Agents**: ordinary Claude or Codex sessions. They ask their manager with `ym item add`, never you. When one goes idle, its last message lands in its manager's inbox once. A reply that adds nothing (no new commit in its worktree, no new ask, mostly the words of its last reply, a short still-waiting note, or one that opens by saying nothing is new) is recorded as `idle-again` and only counted.
 - **Chiefs**: a chief groups managers and other chiefs. It reads their briefs, steers them and hears their state changes. Work never waits on a chief. On the board, `c` opens the chief menu: `n` starts one (check its reports in a list of every goal and chief, then type its name and remit), `a` on a goal or chief picks the chief it reports to from a list, and `d` detaches it so it reports to you. From a shell, `ym chief "<name>" --over <id>,<id>` does the same as `c n`. Chiefs run in persistent coordination directories under ym state, outside their reports' repositories. An explicit `--repo` adds reference access and chooses its host; it does not set the chief's working directory. Existing chiefs migrate in their own conversations when idle, retaining their old worktrees.
 - **Supervisors**: `Z` opens their board panel for creation, attachments, context and evidence. `ym supervisor intent --intent "<original ask and limits>" --over <manager>,<host/chief>` starts a local supervisor in its own coordination workspace. Attachments are independent of reporting lines and may overlap. `ym supervisor attach intent <target>` and `detach` change them without moving work. `ym supervisor show intent` prints original intent, corrections, reports and current evidence, marking unavailable or stale remote evidence. `ym supervisor context intent --text "<correction>"` appends owner context. A supervisor can preserve a received correction with `ym supervisor remember intent --text "<correction>" --source "<message reference>"`, attributed to itself. `ym supervisor report intent --assessment "<findings>" --uncertainty "<gaps or none>" --evidence "<primary source>"` records the evidence snapshot and context revision; repeat `--evidence` for each source. Supervisors can steer attached work, including reports under attached chiefs, using the existing revision/adoption protocol. They cannot launch execution or gain chief close authority. Evidence changes create durable actions; unchanged snapshots do not start model turns. Use `ym kill intent` or `ym revive intent` for its lifecycle. Execution continues when the supervisor or laptop is absent.
@@ -77,7 +76,7 @@ Busy is not moving. ym reads each agent's transcript for signs it is going nowhe
 While ym is off for a session:
 
 - ym delivers nothing into it: no wakes, nudges, digests, answers, messages, steers or brief prompts. `ym send` and the board's `s` and `r` hold what you send for it.
-- ym leaves it alone: no relaunch, revive, context-cap restart, idle or quiet nudge, and no stuck row. Its goal stands `ym off` instead of stuck or quiet, and its sessions read `ym off`.
+- ym leaves it alone: no relaunch, revive, idle or quiet nudge, and no stuck row. Its goal stands `ym off` instead of stuck or quiet, and its sessions read `ym off`.
 - ym commands run inside it fail with "ym is off for this session; reply in chat instead." These still work, since they only read: `ym`, `ym on`, `ym off`, `ym board`, `ym sessions`, `ym launched`, `ym waiting`, `ym item list`, `ym item show`, `ym goal list`, `ym goal show`, `ym goal feed`, `ym goal context`, `ym drift`, `ym profiles` and `ym phase show`. Commands that never open ym's state, such as `ym slot`, `ym usage` and `ym health`, work as usual.
 - Events are still recorded. `ym on` hands each session it reaches again everything held for it as one message: its goal's events, the answers to its items and the messages queued for it.
 
@@ -156,7 +155,7 @@ Behind `?`:
 | `T` | relaunch an idle session in the other harness |
 | `B` | login profiles (see Login profiles); on a session, goal or chief, aimed at switching its conversation |
 | `H` | hosts: each one's nickname, full name and state with ssh's reason when it fails; `i` installs or updates ym on one and keeps its `ym serve` running, `o` opens its board, `n` renames it (sets its nickname, empty for the default), `x` forgets it, `a` adds one; below, the relays this host still carries, `x` stops carrying one |
-| `Y` | settings: `enter` on a row acts on it: restart ym serve, keep it running across reboots or stop keeping it, connect Notion (the token is typed hidden), the context cap, which repositories' managers may merge, update ym |
+| `Y` | settings: `enter` on a row acts on it: restart ym serve, keep it running across reboots or stop keeping it, connect Notion (the token is typed hidden), which repositories' managers may merge, update ym |
 | `G` | gc old worktrees and merged branches |
 | `t` | goals by repository with each chief's reports nested under it, or every goal under its own repository |
 | `e` `m` `p` `P` `v` | rename, merge, advance phase, set phases, set the vibe of a mission |
@@ -456,7 +455,7 @@ None of this needs `sudo`. When the board or a command warns that launchd does n
 
 After a restart:
 
-- A manager or chief resumes in its own session and conversation, told it stopped and what it missed. One past the context cap whose last reply is over an hour old starts fresh from its brief instead (see Context cap). If its transcript is gone, it starts over from its prompt and brief, under the same id on Claude and under the new thread Codex records on Codex. `ym goal relaunch` still starts a fresh session.
+- A manager or chief resumes in its own session and conversation, told it stopped and what it missed. If its transcript is gone, it starts over from its prompt and brief, under the same id on Claude and under the new thread Codex records on Codex. `ym goal relaunch` still starts a fresh session.
 - Every session ym launched whose agent was running when its pane went, without `ym kill`, resumes in its own conversation instead of landing, whether or not it works for a goal. A goal's manager gets a `resumed` or `resume-failed` event, and `resume-failed` shows in your feed. `ym kill` keeps an agent stopped. A session whose transcript holds no turn starts over on its first prompt.
 - Sessions you had running in terminals outside ym's server when the host went down resume on ym's server in their own directories and conversations. `ym serve` keeps the list in `alive.json` in the state directory.
 - The default state directory's `ym serve` unloads and removes any other `io.yamnaya.ym-serve-*` LaunchAgent whose ym binary or state directory is gone, as a rehearsal in a deleted scratch directory leaves, so launchd stops retrying it at login.
@@ -488,7 +487,6 @@ Agent questions, manager answers and other automated instructions are durable su
 | | `ym goal send [--subtree] <id>[,<id>] <text>` | message managers or chiefs |
 | | `ym goal steer [--file F\|-] <id>` / `context [--all] <id>` | change what a goal or chief is about / print its plan revisions |
 | | `ym goal relaunch <id>` / `drop <id>` | fresh session from prompt and brief / stop supervising |
-| | `ym goal context-cap [<tokens>\|off]` | the context size past which ym restarts an idle manager or chief fresh from its brief |
 | | `ym goal ack <goal>` | clear a stuck goal from your queue, or a done goal from the goal tree |
 | | `ym goal close <goal> --as finished\|superseded\|abandoned --why <reason> [--override-verifier]` | end a goal with a recorded reason, as a chief above it or the owner; `ym revive <goal>` reopens it |
 | | `ym goal list --archived [--json]` | every ended goal with its disposition, reason, actor and age |
@@ -557,7 +555,7 @@ You never need these commands by hand: `ym` opens the board, and every one of th
 | `ym profiles`, `add`, `login`, `default`, `remove` | `B` |
 | `ym launched`, `ym revive` | `E`; `enter` on an exited row also revives |
 | `ym remote <host>`, `ym remote install`, `ym remote rename`, `ym remote forget`, `ym remote repair`, `ym relay`, `ym relay drop` | `H` |
-| `ym service status`, `restart`, `keep`, `unkeep`, `ym docs`, `ym docs connect`, `ym goal context-cap`, `ym goal authority`, `ym update`, `ym repair` | `Y` |
+| `ym service status`, `restart`, `keep`, `unkeep`, `ym docs`, `ym docs connect`, `ym goal authority`, `ym update`, `ym repair` | `Y` |
 | `ym usage`, `ym limits` | `U` |
 | `ym health`, `ym health drift`, `ym slot --status` | `h` |
 | `ym gc` | `G` |

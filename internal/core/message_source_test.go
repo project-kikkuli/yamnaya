@@ -23,7 +23,7 @@ func TestSystemResultsRemainReadableWithoutOwnerReplay(t *testing.T) {
 	if err != nil || len(messages) != 1 || messages[0].Source != "system" {
 		t.Fatalf("tool result unreadable: %+v %v", messages, err)
 	}
-	for _, text := range []string{w.core.prompt(m, b.Org, []Message{msg}), w.core.resumeText(b.Org, m, []Message{msg}, nil), w.core.restartText(b, b.Org, m, restart{}, []Message{msg}, nil)} {
+	for _, text := range []string{w.core.prompt(m, b.Org, []Message{msg}), w.core.resumeText(b.Org, m, []Message{msg}, nil)} {
 		if !strings.Contains(text, "[system tool result] remote command completed") || strings.Contains(text, "[owner] remote command completed") {
 			t.Fatalf("prompt relabeled source: %s", text)
 		}

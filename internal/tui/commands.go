@@ -34,7 +34,6 @@ var Commands = map[string]string{
 	"ym service unkeep":   "Y",
 	"ym docs connect":     "Y",
 	"ym goal authority":   "Y",
-	"ym goal context-cap": "Y",
 	"ym update":           "Y",
 	"ym item answer":      "r",
 	"ym item go":          "g",

@@ -53,12 +53,6 @@ func TestManagersStartOnTheHostHoldingTheirRepository(t *testing.T) {
 			}
 			w.supervise(t)
 		},
-		"refresh": func(t *testing.T, w *orgWorld, m Manager) {
-			o, _ := w.core.LoadOrg()
-			if _, err := w.core.refresh(w.board(t), o, m, Live{}, 900_000, true); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"supervise": func(t *testing.T, w *orgWorld, m Manager) {
 			w.clock = w.clock.Add(time.Hour)
 			w.supervise(t)

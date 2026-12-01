@@ -67,9 +67,6 @@ func (c *Core) Supervise(b Board) error {
 			o.Sessions[m.Session] = m.ID
 		}
 	}
-	if err := c.trackContexts(b, o); err != nil {
-		errs = append(errs, err)
-	}
 	act := c.activity(b, o)
 	off, err := c.Store.offTargets()
 	if err != nil {
@@ -145,7 +142,7 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 			}
 			break
 		}
-		m = c.bringBack(b, o, m)
+		m = c.relaunch(b, o, m)
 		if strings.HasPrefix(m.LastError, "queued for machine capacity:") {
 			m.Failures, m.NextAttempt = previousFailures, previousAttempt
 			if err := c.Store.SaveManager(m); err != nil {
@@ -170,7 +167,7 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 		previousFailures, previousAttempt := m.Failures, m.NextAttempt
 		m.Failures++
 		m.NextAttempt = now.Add(backoff(m.Failures))
-		m = c.bringBack(b, o, m)
+		m = c.relaunch(b, o, m)
 		if strings.HasPrefix(m.LastError, "queued for machine capacity:") {
 			m.Failures, m.NextAttempt = previousFailures, previousAttempt
 			if err := c.Store.SaveManager(m); err != nil {

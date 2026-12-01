@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// BriefGrace is how long a manager may leave its brief behind what happened before it is nudged to refresh it.
-const BriefGrace = 5 * time.Minute
-
 const briefSchema = `
 CREATE TABLE IF NOT EXISTS ym_briefs (
 	manager TEXT NOT NULL,
@@ -27,11 +24,6 @@ CREATE TABLE IF NOT EXISTS ym_briefs (
 	session TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	PRIMARY KEY (manager, version)
-);
-CREATE TABLE IF NOT EXISTS ym_brief_nudges (
-	manager TEXT PRIMARY KEY,
-	behind TEXT NOT NULL,
-	at TEXT NOT NULL
 );
 `
 
@@ -131,12 +123,6 @@ func (s *Store) latestBriefs() (map[string]Brief, error) {
 		out[b.Manager] = b
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) noteBriefNudge(manager string, behind time.Time) error {
-	_, err := s.db.Exec(`INSERT INTO ym_brief_nudges (manager, behind, at) VALUES (?, ?, ?) ON CONFLICT(manager) DO UPDATE SET behind = excluded.behind, at = excluded.at`,
-		manager, stamp(behind), now())
-	return err
 }
 
 // WriteBrief records the calling manager's or chief's next brief version and rewrites its brief page from it.
@@ -365,13 +351,6 @@ func (c *Core) freshness(o Org, remotes []RemoteBoard) (map[string]Freshness, er
 // watchBriefs leaves staleness in the read model without activating a manager.
 func (c *Core) watchBriefs(_ Board, _ Org) error {
 	return nil
-}
-
-func (f Freshness) reason() string {
-	if f.Brief == nil {
-		return "you have written none yet"
-	}
-	return fmt.Sprintf("v%d predates %s at %s", f.Brief.Version, f.BehindWhat, f.Behind.Local().Format(time.Kitchen))
 }
 
 // BriefsAddr is where ym serve serves briefs: $YAMNAYA_BRIEFS_ADDR, else 127.0.0.1:7477 for the default state directory and a port
