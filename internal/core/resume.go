@@ -109,6 +109,11 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 		return m, false
 	}
 	who := managerWho(m)
+	if errors.Is(err, ErrRunning) {
+		m.Failures, m.NextAttempt, m.LastError = 0, timeZero, ""
+		c.Store.SaveManager(m)
+		return m, true
+	}
 	if err != nil {
 		var wait *QuotaWait
 		if errors.As(err, &wait) {
@@ -121,8 +126,10 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 		}
 		c.note(resumeNote{who: who, session: m.Session, failure: err.Error(), settled: true})
 		if g, ok := o.Goals[m.GoalID]; ok {
-			c.RecordGoalEvent(g.ID, EventResumeFailed, fmt.Sprintf("%s could not be resumed in session %s: %v", who, Short(m.Session), err),
-				resumeFailedKey(m.Session, err))
+			text := fmt.Sprintf("%s could not be resumed in session %s: %v", who, Short(m.Session), err)
+			if _, added, _ := c.RecordGoalEvent(g.ID, EventResumeFailed, text, resumeFailedKey(m.Session, err)); added {
+				c.notify(fmt.Sprintf("ym: %s manager down", g.Shown()), shortName(g.Ask)+": "+text)
+			}
 		}
 		return m, true
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
 	"github.com/project-kikkuli/yamnaya/internal/nativefile"
+	"github.com/project-kikkuli/yamnaya/internal/proc"
 	"github.com/project-kikkuli/yamnaya/internal/profile"
 	"github.com/project-kikkuli/yamnaya/internal/tui"
 )
@@ -733,6 +734,34 @@ func (l launcher) paneDown(rec launch.Record) (tmux.Pane, string) {
 	return pane, st
 }
 
+// agentIn reports whether a process of rec's harness runs in pane p, the pane itself or under it; a pane tmux shows running can
+// hold a launcher or a process tmux has not reaped after its agent exited. Without a harness to tell, the pane counts.
+func (l launcher) agentIn(p tmux.Pane, rec launch.Record) (bool, error) {
+	if l.core == nil || l.core.Procs == nil || p.PID == 0 {
+		return true, nil
+	}
+	var h core.Harness
+	for _, c := range l.core.Harnesses {
+		if c.Name() == rec.Harness {
+			h = c
+		}
+	}
+	if h == nil {
+		return true, nil
+	}
+	procs, err := l.core.Procs()
+	if err != nil {
+		return false, err
+	}
+	table := proc.Index(procs)
+	for _, q := range procs {
+		if h.Owns(q) && underPID(table, q, p.PID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // missing is the state of a record whose tmux session is not there: gone, or unknown while the launch that saved it before
 // starting its session may still be starting it.
 func missing(rec launch.Record, now time.Time) string {
@@ -1001,10 +1030,23 @@ func (l launcher) restart(rec launch.Record, argv func(*launch.Record) ([]string
 		pane, st = l.paneDown(rec)
 	}
 	if st == "running" {
-		return nil, "", fmt.Errorf("%s is running; ym open %s", rec.Key, rec.Key)
+		runs, err := l.agentIn(pane, rec)
+		if err != nil {
+			return nil, "", fmt.Errorf("could not read the processes in %s's pane: %w", rec.Key, err)
+		}
+		if runs {
+			if rec.IsLanded() || !rec.Killed.IsZero() {
+				rec.Landed, rec.Killed, rec.Running = time.Time{}, time.Time{}, true
+				if err := l.records.Save(rec); err != nil {
+					return nil, "", err
+				}
+			}
+			return nil, "", fmt.Errorf("%s is running; ym open %s: %w", rec.Key, rec.Key, core.ErrRunning)
+		}
 	}
 	if st == core.LaunchUnknown {
-		return nil, "", fmt.Errorf("tmux could not say whether %s still runs; try again", rec.Key)
+		_, err := l.srv.Pane(tmux.SessionName(rec.Key))
+		return nil, "", fmt.Errorf("tmux could not say whether %s still runs: %v", rec.Key, err)
 	}
 	if !rec.Seen.IsZero() && l.core != nil {
 		if s, err := l.core.Find(rec.Session); err == nil && s.Remote == "" {

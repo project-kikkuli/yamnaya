@@ -266,6 +266,9 @@ var ErrFinal = errors.New("final")
 // ErrGone is a kill whose target already ended, which leaves nothing for a retry to do.
 var ErrGone = errors.New("already ended")
 
+// ErrRunning is a relaunch refused because the session's agent still runs in its pane.
+var ErrRunning = errors.New("its agent still runs")
+
 type finalError struct{ error }
 
 func (e finalError) Is(target error) bool { return target == ErrFinal }
