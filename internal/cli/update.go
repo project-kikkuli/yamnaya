@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 )
 
 const (
@@ -107,6 +109,24 @@ func restartInto(out io.Writer, bin string) error {
 	return nil
 }
 
+// buildYm builds ./cmd/ym in src, a git checkout or worktree, into bin, stamped with src's commit, since cmd/go stamps none
+// in a worktree.
+func buildYm(run goRunner, out io.Writer, src, bin string) error {
+	status, err := exec.Command("git", "-C", src, "status", "--porcelain=v2", "--branch", "--untracked-files=no").Output()
+	if err != nil {
+		return fmt.Errorf("git status in %s: %w", src, err)
+	}
+	var commit, dirty string
+	for line := range strings.Lines(string(status)) {
+		if oid, ok := strings.CutPrefix(line, "# branch.oid "); ok {
+			commit = strings.TrimSpace(oid)
+		} else if !strings.HasPrefix(line, "#") {
+			dirty = "-dirty"
+		}
+	}
+	return run(out, "-C", src, "build", "-ldflags="+buildinfo.Ldflags(commit+dirty), "-o", bin, "./cmd/ym")
+}
+
 func updateCmd(run goRunner, self func() (string, error), restart restarter) *cobra.Command {
 	return &cobra.Command{
 		Use:   "update [branch-or-commit]",
@@ -148,7 +168,7 @@ does on a host; a running board and ym serve notice their executable changed and
 			}
 			defer os.RemoveAll(build)
 			bin := filepath.Join(build, "ym")
-			if err := run(out, "-C", src, "build", "-o", bin, "./cmd/ym"); err != nil {
+			if err := buildYm(run, out, src, bin); err != nil {
 				return fmt.Errorf("go build ./cmd/ym at %s: %w", sha, err)
 			}
 			short := sha[:min(12, len(sha))]

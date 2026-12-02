@@ -20,6 +20,7 @@ func TestParseRemote(t *testing.T) {
 		serveAt            time.Time
 	}{
 		{"current", "installed\nabc123\n\n{\"at\":\"" + at + "\",\"running\":true}\n", true, true, "abc123", when},
+		{"names its commit", "installed\nabc123 0123456789abcdef0123456789abcdef01234567-dirty\n\n{\"at\":\"" + at + "\",\"running\":true}\n", true, true, "abc123", when},
 		{"too old to name its version", "installed\n\n{\"at\":\"" + at + "\",\"running\":false}\n", true, false, "", when},
 		{"serve never started", "installed\nabc123\n\nBackground service has not started. Run ym or ym serve.\n", true, false, "abc123", time.Time{}},
 		{"missing", "missing\n", false, false, "", time.Time{}},

@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/project-kikkuli/yamnaya"
+	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
 	"github.com/project-kikkuli/yamnaya/internal/proc"
@@ -46,9 +47,9 @@ var sourceVersion = sync.OnceValue(func() string {
 })
 
 func versionCmd() *cobra.Command {
-	return &cobra.Command{Use: "version", Hidden: true, Short: "Print the version of ym's source, which ym remote repair compares across hosts", Args: cobra.NoArgs,
+	return &cobra.Command{Use: "version", Hidden: true, Short: "Print the version of ym's source, which ym remote repair compares across hosts, then the commit ym was built from", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), sourceVersion())
+			fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(sourceVersion()+" "+buildinfo.Commit()))
 			return nil
 		}}
 }
@@ -190,7 +191,8 @@ func (p hostProbes) Remote(host string) (repair.Remote, error) {
 	return parseRemote(out), nil
 }
 
-// parseRemote reads what Remote's script printed: installed or missing, ym version's line, a blank line, then ym service status.
+// parseRemote reads what Remote's script printed: installed or missing, ym version's line, whose first field is the source
+// version, a blank line, then ym service status.
 func parseRemote(out string) repair.Remote {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	r := repair.Remote{Installed: len(lines) > 0 && lines[0] == "installed"}
@@ -198,8 +200,8 @@ func parseRemote(out string) repair.Remote {
 		return r
 	}
 	rest := lines[1:]
-	if rest[0] != "" {
-		r.Version, rest = strings.TrimSpace(rest[0]), rest[1:]
+	if fields := strings.Fields(rest[0]); len(fields) > 0 {
+		r.Version, rest = fields[0], rest[1:]
 	}
 	var st struct {
 		At      string `json:"at"`

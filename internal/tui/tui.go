@@ -15,6 +15,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/scene"
 )
@@ -2004,26 +2005,19 @@ func (m Model) remoteItems() []core.Item {
 
 // revision is the commit this ym was built from, short, or its build time when it carries no commit.
 func revision() string {
+	if rev := buildinfo.Commit(); rev != "" {
+		return rev[:min(7, len(rev))]
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "build"
 	}
-	var rev, at string
 	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = s.Value
-		case "vcs.time":
-			at = s.Value
+		if s.Key == "vcs.time" {
+			return "build " + s.Value
 		}
 	}
-	if len(rev) > 7 {
-		rev = rev[:7]
-	}
-	if rev == "" {
-		return "build " + at
-	}
-	return rev
+	return "build "
 }
 
 // launchProfiles are the accounts on the launch target, both harnesses, in board order.

@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/project-kikkuli/yamnaya"
+	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 	"github.com/project-kikkuli/yamnaya/internal/core"
 )
 
@@ -364,7 +365,7 @@ func buildSource(gobin, dir, goos, goarch string) ([]byte, error) {
 		}
 	}
 	bin := filepath.Join(work, "ym")
-	if _, err := run("build", "-trimpath", "-o", bin, "./cmd/ym"); err != nil {
+	if _, err := run("build", "-trimpath", "-ldflags="+buildinfo.Ldflags(buildinfo.Commit()), "-o", bin, "./cmd/ym"); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(bin)
