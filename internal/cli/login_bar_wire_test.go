@@ -1868,6 +1868,24 @@ func (w *wireWorld) addSession(t *testing.T, i int, p profile.Profile) string {
 	return id
 }
 
+// up waits for every session in ids to be on the board with its terminal, as a pass needs to see it.
+func (w *wireWorld) up(t *testing.T, ids ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		b, err := w.c.Board()
+		if err != nil {
+			t.Fatal(err)
+		}
+		missing := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { s, ok := b.Session(id); return ok && s.PID != 0 && s.TTY != "" })
+		if len(missing) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sessions %v never came up", missing)
+		}
+	}
+}
+
 func TestWireOneFailedLandingStopsNobody(t *testing.T) {
 	isolate(t, func(t *testing.T) {
 		w := newWireWorld(t)
@@ -1875,7 +1893,8 @@ func TestWireOneFailedLandingStopsNobody(t *testing.T) {
 		w.screen(t, w.def, wireDialog(t), "waiting")
 		w.land(t)
 		more := []string{w.addSession(t, 1, w.def), w.addSession(t, 2, w.def)}
-		time.Sleep(time.Second)
+		w.up(t, more...)
+		w.shows(t, w.def, wireDialog(t))
 		w.pass(t, time.Minute)
 		*w.clock = w.bar(t, w.def).Until
 		path := os.Getenv("PATH")
@@ -2041,10 +2060,10 @@ func TestWireARowCannotLiftAStopShowingOnScreen(t *testing.T) {
 				w.land(t)
 				if c.quiet {
 					w.screen(t, w.def, wireIdle, "idle")
-					w.addSession(t, 1, w.def)
-					time.Sleep(500 * time.Millisecond)
+					w.up(t, w.addSession(t, 1, w.def))
+					w.shows(t, w.def, wireIdle)
 					w.screen(t, w.def, text, "idle")
-					time.Sleep(300 * time.Millisecond)
+					w.shows(t, w.def, text)
 				}
 				w.pass(t, c.step)
 				hosts := w.c.Hosts
