@@ -98,22 +98,25 @@ func (c *Core) resumeText(o Org, m Manager, waiting []Message, events []GoalEven
 // workResumeText is what a resumed agent reads first.
 const workResumeText = "ym: this session stopped (its host restarted or its tmux server ended) and ym resumed it in the same conversation. If you were in the middle of something, carry on; if your work was done, report it as you would have and stay idle."
 
-// resumeManager continues m's own conversation when ym launched it and can; ok is false when there is nothing of it to resume.
-func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalEvent, start string) (Manager, bool) {
+// resumeManager continues m's own conversation when ym launched it and can; ok is false when there is nothing of it to resume, and
+// reached says the resumed session took waiting and events in: an agent found still running took nothing.
+func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalEvent, start string) (_ Manager, ok, reached bool) {
 	r, can := c.Launches.(Resumer)
 	if !can || m.Session == "" {
-		return m, false
+		return m, false, false
 	}
 	now, resumed, err := r.Resume(m.Session, c.resumeText(o, m, waiting, events), start)
 	if errors.Is(err, ErrNotFound) {
-		return m, false
+		return m, false, false
 	}
 	who := managerWho(m)
 	if errors.Is(err, ErrRunning) {
 		m.Failures, m.NextAttempt, m.LastError = 0, timeZero, ""
 		c.Store.SaveManager(m)
-		return m, true
+		return m, true, false
 	}
+	// Supervise counts the launch before it, so the first failure since the manager last stayed up sees one.
+	firstDown := m.Failures <= 1
 	if err != nil {
 		var wait *QuotaWait
 		if errors.As(err, &wait) {
@@ -127,11 +130,12 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 		c.note(resumeNote{who: who, session: m.Session, failure: err.Error(), settled: true})
 		if g, ok := o.Goals[m.GoalID]; ok {
 			text := fmt.Sprintf("%s could not be resumed in session %s: %v", who, Short(m.Session), err)
-			if _, added, _ := c.RecordGoalEvent(g.ID, EventResumeFailed, text, resumeFailedKey(m.Session, err)); added {
+			c.RecordGoalEvent(g.ID, EventResumeFailed, text, resumeFailedKey(m.Session, err))
+			if firstDown {
 				c.notify(fmt.Sprintf("ym: %s manager down", g.Shown()), shortName(g.Ask)+": "+text)
 			}
 		}
-		return m, true
+		return m, true, false
 	}
 	c.note(resumeNote{who: who, session: m.Session, fresh: !resumed})
 	if fresh, err := c.Store.Manager(m.ID); err == nil {
@@ -139,7 +143,7 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 	}
 	m.Session, m.LastError = now, ""
 	c.Store.SaveManager(m)
-	return m, true
+	return m, true, true
 }
 
 func managerWho(m Manager) string {

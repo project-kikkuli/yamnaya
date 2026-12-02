@@ -546,8 +546,8 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 		prompt += "\n\nWhile you were down, " + c.missedText(o, m, events)
 	}
 	if resume {
-		if resumed, ok := c.resumeManager(o, m, waiting, events, prompt); ok {
-			if resumed.LastError == "" {
+		if resumed, ok, reached := c.resumeManager(o, m, waiting, events, prompt); ok {
+			if reached {
 				for _, msg := range waiting {
 					c.Store.Claim(msg.Seq, MsgInbox)
 				}

@@ -93,7 +93,7 @@ func TestAResumedManagerKeepsTheHarnessAndLoginItsSessionMovedTo(t *testing.T) {
 		save func(*testing.T, *orgWorld, Org, Manager) Manager
 	}{
 		{"resumed by supervise", func(t *testing.T, w *orgWorld, o Org, m Manager) Manager {
-			got, ok := w.core.resumeManager(o, m, nil, nil, "")
+			got, ok, _ := w.core.resumeManager(o, m, nil, nil, "")
 			if !ok {
 				t.Fatal("not resumed")
 			}

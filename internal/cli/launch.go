@@ -718,23 +718,29 @@ func linkLaunchCmd(with func(runFunc) func(*cobra.Command, []string) error) *cob
 
 // state is how a launched session's pane stands: running, exited with a status, or gone with its tmux session.
 func (l launcher) state(rec launch.Record) (tmux.Pane, string) {
+	p, st, _ := l.stateErr(rec)
+	return p, st
+}
+
+// stateErr is state with tmux's error when it could not say.
+func (l launcher) stateErr(rec launch.Record) (tmux.Pane, string, error) {
 	p, err := l.srv.Pane(tmux.SessionName(rec.Key))
 	if errors.Is(err, core.ErrNotFound) {
-		return p, missing(rec, time.Now())
+		return p, missing(rec, time.Now()), nil
 	}
 	if err != nil {
-		return p, core.LaunchUnknown
+		return p, core.LaunchUnknown, err
 	}
-	return p, paneState(p)
+	return p, paneState(p), nil
 }
 
 // paneDown gives the pane of a session this operation just stopped a moment to show it: its process has exited, but tmux tells a little later.
-func (l launcher) paneDown(rec launch.Record) (tmux.Pane, string) {
-	pane, st := l.state(rec)
-	for end := time.Now().Add(3 * time.Second); st == "running" && time.Now().Before(end); pane, st = l.state(rec) {
+func (l launcher) paneDown(rec launch.Record) (tmux.Pane, string, error) {
+	pane, st, err := l.stateErr(rec)
+	for end := time.Now().Add(3 * time.Second); st == "running" && time.Now().Before(end); pane, st, err = l.stateErr(rec) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	return pane, st
+	return pane, st, err
 }
 
 // agentIn reports whether a process of rec's harness runs in pane p, the pane itself or under it; a pane tmux shows running can
@@ -1036,9 +1042,9 @@ func (l launcher) restart(rec launch.Record, argv func(*launch.Record) ([]string
 		}
 	}
 
-	pane, st := l.state(rec)
+	pane, st, paneErr := l.stateErr(rec)
 	if st == "running" && l.operation == rec.Session {
-		pane, st = l.paneDown(rec)
+		pane, st, paneErr = l.paneDown(rec)
 	}
 	if st == "running" {
 		runs, err := l.agentIn(pane, rec)
@@ -1051,13 +1057,20 @@ func (l launcher) restart(rec launch.Record, argv func(*launch.Record) ([]string
 				if err := l.records.Save(rec); err != nil {
 					return nil, "", err
 				}
+				if l.core != nil && l.core.Store != nil && rec.Session != "" {
+					if err := l.core.Store.ClearKill(rec.Session); err != nil {
+						return nil, "", err
+					}
+				}
 			}
 			return nil, "", fmt.Errorf("%s is running; ym open %s: %w", rec.Key, rec.Key, core.ErrRunning)
 		}
 	}
 	if st == core.LaunchUnknown {
-		_, err := l.srv.Pane(tmux.SessionName(rec.Key))
-		return nil, "", fmt.Errorf("tmux could not say whether %s still runs: %v", rec.Key, err)
+		if paneErr == nil {
+			return nil, "", fmt.Errorf("%s may still be starting; try again", rec.Key)
+		}
+		return nil, "", fmt.Errorf("tmux could not say whether %s still runs: %w", rec.Key, paneErr)
 	}
 	if !rec.Seen.IsZero() && l.core != nil {
 		if s, err := l.core.Find(rec.Session); err == nil && s.Remote == "" {
