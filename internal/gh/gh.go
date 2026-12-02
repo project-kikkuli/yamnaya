@@ -143,7 +143,8 @@ func (s *Source) PRStatuses(urls []string) (map[string]core.PRStatus, error) {
 	var v struct {
 		Data   map[string]json.RawMessage `json:"data"`
 		Errors []struct {
-			Type string `json:"type"`
+			Type    string `json:"type"`
+			Message string `json:"message"`
 		} `json:"errors"`
 	}
 	jerr := json.Unmarshal(out, &v)
@@ -155,7 +156,13 @@ func (s *Source) PRStatuses(urls []string) (map[string]core.PRStatus, error) {
 		s.pause(s.Now().Add(rateLimitWait))
 	}
 	if jerr != nil || v.Data == nil {
-		return nil, errors.Join(err, jerr, errors.New("no data in the batch reply"))
+		failure := errors.Join(err, jerr, errors.New("no data in the batch reply"))
+		for _, e := range v.Errors {
+			if !limited && (e.Type == "NOT_FOUND" || e.Type == "FORBIDDEN" || strings.Contains(e.Message, "invalid value")) {
+				return nil, fmt.Errorf("%w: %w", core.ErrUnreadable, failure)
+			}
+		}
+		return nil, failure
 	}
 	var budget struct {
 		Limit     int       `json:"limit"`

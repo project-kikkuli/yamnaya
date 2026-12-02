@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -77,6 +78,10 @@ type PRSource interface {
 type PRBatch interface {
 	PRStatuses(urls []string) (map[string]PRStatus, error)
 }
+
+// ErrUnreadable marks a PRBatch error caused by the pull requests asked for, such as a URL GitHub rejects or a resource it will
+// not show, as against a failure of GitHub, the network or the budget.
+var ErrUnreadable = errors.New("pull request unreadable")
 
 // PRBatchSize is how many pull requests RefreshPRs asks a PRBatch for at once.
 const PRBatchSize = 50
@@ -248,40 +253,35 @@ func (c *Core) RefreshPRs(b Board) (int, error) {
 				n++
 			}
 		}
-		// isolate halves a chunk whose batch failed with err. Both halves failing means GitHub is down or out of budget, and the
-		// cycle ends; else the failing half is halved again until the one pull request at fault is recorded as unread.
+		// isolate halves a chunk whose batch failed with err until the pull requests GitHub rejects are found and recorded as
+		// unread. An error that is not about the request itself (budget, network, outage) ends the cycle and leaves the rest due.
 		var isolate func(chunk []string, err error) error
 		isolate = func(chunk []string, err error) error {
+			if !errors.Is(err, ErrUnreadable) && len(chunk) == 1 {
+				return err
+			}
 			if len(chunk) == 1 {
 				st := known[chunk[0]]
 				st.State, st.Merge.Error, st.Fetched = "UNKNOWN", err.Error(), now
 				return c.Store.SavePRStatus(chunk[0], st)
 			}
-			halves := [][]string{chunk[:len(chunk)/2], chunk[len(chunk)/2:]}
-			var failed [][]string
-			var errs []error
-			for _, h := range halves {
+			for _, h := range [][]string{chunk[:len(chunk)/2], chunk[len(chunk)/2:]} {
 				got, herr := batch.PRStatuses(h)
-				if herr != nil {
-					failed, errs = append(failed, h), append(errs, herr)
+				if herr == nil {
+					take(h, got)
 					continue
 				}
-				take(h, got)
-			}
-			if len(failed) == 2 {
-				return err
-			}
-			if len(failed) == 1 {
-				return isolate(failed[0], errs[0])
+				if !errors.Is(herr, ErrUnreadable) {
+					return herr
+				}
+				if ierr := isolate(h, herr); ierr != nil {
+					return ierr
+				}
 			}
 			return nil
 		}
 		read := func(chunk []string) error {
 			got, err := batch.PRStatuses(chunk)
-			if err != nil && len(chunk) == 1 {
-				// One pull request alone tells an outage from a fault of its own no better than the batch did.
-				return err
-			}
 			if err != nil {
 				return isolate(chunk, err)
 			}
