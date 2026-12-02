@@ -100,9 +100,11 @@ type briefNode struct {
 	Ask, ContextText string
 	Items            []itemView
 	// Live is what the latest board says about the goal or chief now; Since says how many meaningful events came after the shown brief.
-	Live  *liveView
-	Since string
-	org   core.Org
+	Live *liveView
+	// LiveAsOf is how old the board snapshot Live was read from is; Live is nil when the node is not on that board.
+	LiveAsOf string
+	Since    string
+	org      core.Org
 }
 
 // By names who wrote a context revision.
@@ -565,8 +567,9 @@ func (s *briefSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	n := build(m, 64, map[string]bool{})
 	n.org = o
+	n.LiveAsOf = snapshotAge(board.At)
 	if node, ok := findNode(board, m.ID); ok {
-		facts, err := s.liveFacts(steers)
+		facts, err := s.liveFacts(steers, board.At)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -812,7 +815,7 @@ var briefPage = template.Must(template.New("brief").Funcs(siteFuncs).Parse(tags 
 <p class="meta">{{.ID}}{{if .Repo}} · {{.Repo}}{{end}}{{if .Artifact}} · <a href="{{.Artifact}}">artifact</a>{{end}}</p>
 <p>{{template "tags" .}}</p>
 {{if .Remote}}<p class="meta">{{.Remote}}</p>{{end}}
-{{with .Live}}<h2>Live now</h2><p class="meta">Read from ym's latest board; refreshes every 15 seconds.</p>{{template "live" .}}{{end}}
+{{if .Live}}<h2>Live now</h2><p class="meta">As of {{.LiveAsOf}}, read from ym's latest board; refreshes every 15 seconds.</p>{{template "live" .Live}}{{else}}<h2>Live now</h2><p class="meta">Not on ym's board right now (ended or not started); board as of {{.LiveAsOf}}.</p>{{end}}
 {{with .Shown}}<h2>Manager's brief</h2><div class="card"><p class="meta">Brief v{{.Version}}, written {{$.Age .CreatedAt}}{{if $.Since}}, {{$.Since}}{{else}}, nothing meaningful since{{end}}{{template "copy" (copy "brief" $.Markdown)}}</p>{{range .Sections}}<h2>{{index . 0}}{{template "copy" (copy (index . 0) (index . 1))}}</h2><p class="sec">{{index . 1}}</p>{{end}}</div>
 {{else}}<p>No brief recorded yet.</p>{{end}}
 {{if .ContextText}}<h2>Context{{template "copy" (copy "context" .ContextText)}}</h2>

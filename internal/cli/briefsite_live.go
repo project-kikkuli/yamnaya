@@ -38,8 +38,12 @@ type liveFacts struct {
 	steers map[string]core.Steer
 }
 
-func (s *briefSite) liveFacts(steers map[string]core.Steer) (liveFacts, error) {
-	f := liveFacts{core: s.core, now: time.Now(), steers: steers}
+// liveFacts reads ages against asOf, the board snapshot's time, so they match what the page says the snapshot's age is.
+func (s *briefSite) liveFacts(steers map[string]core.Steer, asOf time.Time) (liveFacts, error) {
+	if asOf.IsZero() {
+		asOf = time.Now()
+	}
+	f := liveFacts{core: s.core, now: asOf, steers: steers}
 	var err error
 	if f.items, err = s.core.Store.Items(core.ItemFilter{States: []string{core.ItemOpen}}); err != nil {
 		return f, err
@@ -177,4 +181,16 @@ func ageAt(now, t time.Time) string {
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	}
 	return t.Local().Format("Jan 2 15:04")
+}
+
+// snapshotAge says how old a board snapshot taken at t is, in seconds under a minute.
+func snapshotAge(t time.Time) string {
+	if t.IsZero() {
+		return "just now"
+	}
+	d := time.Since(t)
+	if d < time.Minute {
+		return fmt.Sprintf("%ds ago", max(0, int(d.Seconds())))
+	}
+	return ageAt(time.Now(), t)
 }

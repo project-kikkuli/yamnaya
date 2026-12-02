@@ -50,16 +50,16 @@ func TestABriefPageLeadsWithLiveFactsAndSaysHowOldItsBriefIs(t *testing.T) {
 			{Kind: core.EventPROpened, Payload: "opened o/r#12", Created: now.Add(time.Minute)},
 		}}}
 	site := &briefSite{core: c}
-	site.observe(core.Board{At: now, Tree: []core.Node{{Manager: chief, Standing: core.StandMoving, Children: []core.Node{goal}}}})
+	site.observe(core.Board{At: now.Add(-12 * time.Second), Tree: []core.Node{{Manager: chief, Standing: core.StandMoving, Children: []core.Node{goal}}}})
 	srv := httptest.NewServer(site)
 	defer srv.Close()
 	for _, tc := range []struct {
 		path string
 		want []string
 	}{
-		{"/b/" + g.ID, []string{"Live now", "waiting on CI for #12", "84k context", "parser agent", "Edit: parser.go", "61k context",
+		{"/b/" + g.ID, []string{"Live now", "As of 12s ago", "waiting on CI for #12", "84k context", "parser agent", "Edit: parser.go", "61k context",
 			"o/r#12", "ci failing 3/4", "ci red on o/r#12", "Manager's brief", "written just now, 2 events since", "parser drafted"}},
-		{"/b/" + chief.ID, []string{"Live now", "parser agent", "Edit: parser.go", "ci red on o/r#12"}},
+		{"/b/" + chief.ID, []string{"Live now", "As of 12s ago", "parser agent", "Edit: parser.go", "ci red on o/r#12"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			res, err := http.Get(srv.URL + tc.path)
@@ -84,5 +84,17 @@ func TestABriefPageLeadsWithLiveFactsAndSaysHowOldItsBriefIs(t *testing.T) {
 				t.Errorf("live facts come after the brief")
 			}
 		})
+	}
+	site.observe(core.Board{At: time.Now().Add(-90 * time.Second)})
+	res, err := http.Get(srv.URL + "/b/" + g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	for _, w := range []string{"Not on ym's board right now (ended or not started)", "board as of 1m ago"} {
+		if !strings.Contains(string(raw), w) {
+			t.Errorf("off-board page lacks %q", w)
+		}
 	}
 }
