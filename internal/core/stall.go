@@ -58,9 +58,9 @@ func (c *Core) noticeHung(b Board, o Org) error {
 		ref := Short(s.ID)
 		text := fmt.Sprintf("agent %s looks hung: no tool call, reply or subagent activity since %s.", Short(key), at.Local().Format(time.Kitchen))
 		if s.Doing.Tool != "" {
-			text += " Last doing " + s.Doing.String() + "."
+			text += " Last doing " + clip(s.Doing.String(), 30) + "."
 		}
-		text += fmt.Sprintf(" ym open %s shows it; ym kill %s --yes ends it, then ym revive or a fresh agent.", ref, ref)
+		text += fmt.Sprintf(" ym open %s shows it; ym kill %s --yes ends it.", ref, ref)
 		if err := c.noticeAgent(b, o, key, EventAgentHung, text, "hung\x00"+key+"\x00"+at.UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
 		}
