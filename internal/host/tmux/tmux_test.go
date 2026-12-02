@@ -183,7 +183,6 @@ func TestSplitOpensTheTargetBesideYmWithoutMovingAnySessionAndClosesOnDetach(t *
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ym := server(t)
-			ym.must(t, "set-option", "-g", "remain-on-exit", "on")
 			ym.must(t, "new-session", "-d", "-s", "home", "-x", "200", "-y", "50", "cat")
 			h := ym
 			if !tc.own {
