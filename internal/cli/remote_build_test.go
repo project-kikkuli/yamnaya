@@ -1,24 +1,31 @@
 package cli
 
 import (
-	"os"
 	"os/exec"
-	"path/filepath"
+	"sync"
 	"testing"
 )
 
-func TestEmbeddedSourceBuildsYmForAnotherHost(t *testing.T) {
+func TestConcurrentPushesEachBuildYmForAnotherHost(t *testing.T) {
 	isolate(t, func(t *testing.T) {
 		gobin, err := exec.LookPath("go")
 		if err != nil {
 			t.Skip("no go toolchain")
 		}
 		dir := t.TempDir()
-		if err := buildSource(gobin, dir, "linux", "amd64"); err != nil {
-			t.Fatal(err)
+		var wg sync.WaitGroup
+		for _, arch := range []string{"amd64", "amd64", "arm64"} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				bin, err := buildSource(gobin, dir, "linux", arch)
+				if err != nil {
+					t.Errorf("linux/%s: %v", arch, err)
+				} else if len(bin) == 0 {
+					t.Errorf("linux/%s: empty ym", arch)
+				}
+			}()
 		}
-		if fi, err := os.Stat(filepath.Join(dir, "ym-linux-amd64")); err != nil || fi.Size() == 0 {
-			t.Fatalf("no ym built: %v", err)
-		}
+		wg.Wait()
 	})
 }

@@ -99,6 +99,8 @@ func (f liveFacts) view(n core.Node) liveView {
 		mgr.State = f.core.LiveState(*n.Live, f.now)
 		f.fill(&mgr, n.Live.Facts)
 		addPRs(n.Live.PRs)
+	} else {
+		mgr.Doing = m.LastError
 	}
 	v.Rows = append(v.Rows, mgr)
 	for _, w := range n.Workers {

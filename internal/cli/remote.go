@@ -315,22 +315,24 @@ func buildFor(goos, goarch string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(cache, "yamnaya")
-	if err := buildSource(gobin, dir, goos, goarch); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(filepath.Join(dir, "ym-"+goos+"-"+goarch))
+	return buildSource(gobin, filepath.Join(cache, "yamnaya"), goos, goarch)
 }
 
-// buildSource builds ym for goos/goarch from the embedded source into dir, with the module's directory replaces, which the
-// embedded source cannot carry, dropped for their upstream modules.
-func buildSource(gobin, dir, goos, goarch string) error {
-	src := filepath.Join(dir, "src")
-	if err := os.RemoveAll(src); err != nil {
-		return err
+// buildSource builds ym for goos/goarch from the embedded source in its own directory under dir, so concurrent pushes
+// never share one, with the module's directory replaces, which the embedded source cannot carry, dropped for their
+// upstream modules.
+func buildSource(gobin, dir, goos, goarch string) ([]byte, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
 	}
+	work, err := os.MkdirTemp(dir, "build-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	src := filepath.Join(work, "src")
 	if err := os.CopyFS(src, yamnaya.Source); err != nil {
-		return err
+		return nil, err
 	}
 	env := append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=-mod=mod")
 	run := func(args ...string) ([]byte, error) {
@@ -344,7 +346,7 @@ func buildSource(gobin, dir, goos, goarch string) error {
 	}
 	out, err := run("mod", "edit", "-json")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var mod struct {
 		Replace []struct {
@@ -352,17 +354,20 @@ func buildSource(gobin, dir, goos, goarch string) error {
 		}
 	}
 	if err := json.Unmarshal(out, &mod); err != nil {
-		return err
+		return nil, err
 	}
 	for _, r := range mod.Replace {
 		if r.New.Version == "" {
 			if _, err := run("mod", "edit", "-dropreplace="+r.Old.Path); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	_, err = run("build", "-trimpath", "-o", filepath.Join(dir, "ym-"+goos+"-"+goarch), "./cmd/ym")
-	return err
+	bin := filepath.Join(work, "ym")
+	if _, err := run("build", "-trimpath", "-o", bin, "./cmd/ym"); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(bin)
 }
 
 // shellQuote quotes s for a POSIX shell.

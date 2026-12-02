@@ -85,13 +85,24 @@ func TestABriefPageLeadsWithLiveFactsAndSaysHowOldItsBriefIs(t *testing.T) {
 			}
 		})
 	}
-	site.observe(core.Board{At: time.Now().Add(-90 * time.Second)})
+	m.LastError = "queued for machine capacity: memory pressure level 2, swap 1.5 GiB"
+	site.observe(core.Board{At: now, Tree: []core.Node{{Manager: m, Goal: &g, Standing: core.StandDown}}})
 	res, err := http.Get(srv.URL + "/b/" + g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(raw), m.LastError) {
+		t.Errorf("a queued manager's page does not say why it has not started")
+	}
+	site.observe(core.Board{At: time.Now().Add(-90 * time.Second)})
+	res, err = http.Get(srv.URL + "/b/" + g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, _ = io.ReadAll(res.Body)
 	for _, w := range []string{"Not on ym's board right now (ended or not started)", "board as of 1m ago"} {
 		if !strings.Contains(string(raw), w) {
 			t.Errorf("off-board page lacks %q", w)
