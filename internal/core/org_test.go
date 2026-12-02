@@ -774,8 +774,8 @@ func TestSteeringAChiefReachesItAloneOrItsWholeSubtree(t *testing.T) {
 			_, b := w.goal(t, "goal b", "/repo/august")
 			chief := w.chief(t, "lead", a.ID, b.ID)
 			n, err := w.core.Steer(w.board(t), []string{chief.ID}, tc.subtree, true, "focus on latency")
-			if err != nil || n != tc.want {
-				t.Fatalf("steered %d (%v), want %d", n, err, tc.want)
+			if err != nil || len(n) != tc.want {
+				t.Fatalf("steered %q (%v), want %d", n, err, tc.want)
 			}
 		})
 	}

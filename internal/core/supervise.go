@@ -104,6 +104,9 @@ func (c *Core) Supervise(b Board) error {
 	if err := c.noticeOnboarding(b, o); err != nil {
 		errs = append(errs, err)
 	}
+	if err := c.noticeSignedOut(b, o); err != nil {
+		errs = append(errs, err)
+	}
 	if err := c.noticeSwollen(b, o); err != nil {
 		errs = append(errs, err)
 	}
@@ -246,10 +249,29 @@ func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error
 	was := g.State
 	g.State, g.AckedAt = GoalStuck, timeZero
 	g.Evidence = fmt.Sprintf("%snothing moved since %s", quietEvidence, g.LastMovedAt.Local().Format(time.DateTime))
-	if s, ok := b.Session(m.Session); ok && s.Doing.Tool != "" {
-		g.Evidence += "; last doing " + s.Doing.String()
-	}
+	g.Evidence += lastSeen(b, m)
 	return c.saveStuck(g, was)
+}
+
+// lastSeen is what ym last saw of the manager, for the evidence of a goal that stopped moving.
+func lastSeen(b Board, m Manager) string {
+	s, ok := b.Session(m.Session)
+	switch {
+	case !ok:
+		return "; manager session not on the board"
+	case !s.SignedOutAt.IsZero():
+		login, cmd := loginOf(s.Session)
+		return fmt.Sprintf("; manager pane shows a login prompt: %s is signed out (%s)", login, cmd)
+	case s.Prompt != nil:
+		return "; manager waits on a dialog: " + s.Prompt.String()
+	case s.Doing.Tool != "":
+		return "; last doing " + s.Doing.String()
+	}
+	result, _, _ := strings.Cut(strings.TrimSpace(s.Result), "\n")
+	if result == "" {
+		return "; manager " + s.Status.String() + ", nothing written yet"
+	}
+	return "; manager " + s.Status.String() + ", last wrote: " + clip(result, 120)
 }
 
 // noteMoved records that the goal moved at moved: it is quiet no longer and its manager's nudges start over.

@@ -291,6 +291,33 @@ func TestAUsageLimitStopShowsOnTheSession(t *testing.T) {
 	}
 }
 
+func TestASignedOutLoginShowsOnTheSessionUntilALaterTurn(t *testing.T) {
+	at := time.Date(2026, 12, 2, 17, 30, 20, 0, time.UTC)
+	expired := fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","isSidechain":false,"timestamp":%q,"message":{"model":"<synthetic>","content":[{"type":"text","text":"Login expired · Please run /login"}],"stop_reason":"stop_sequence"}}`, at.Format(time.RFC3339))
+	prompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":"carry on"}}`, at.Add(time.Hour).Format(time.RFC3339))
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  time.Time
+	}{
+		{"its turn ended signed out", []string{expired}, at},
+		{"a later turn started", []string{expired, prompt}, time.Time{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			id := "55555555-eeee-4eee-8eee-555555555555"
+			must(t, os.MkdirAll(filepath.Join(dir, "projects", "-Users-me-x"), 0o755))
+			must(t, os.MkdirAll(filepath.Join(dir, "sessions"), 0o755))
+			write(t, filepath.Join(dir, "sessions", "8.json"), fmt.Sprintf(`{"pid":8,"sessionId":%q,"cwd":"/Users/me/x","status":"idle","statusUpdatedAt":%d}`, id, at.UnixMilli()))
+			write(t, filepath.Join(dir, "projects", "-Users-me-x", id+".jsonl"), strings.Join(c.lines, "\n")+"\n")
+			a := &Adapter{Dir: dir, Now: time.Now}
+			if s := a.Discover([]proc.Proc{p(8, "claude")})[0]; !s.SignedOutAt.Equal(c.want) {
+				t.Fatalf("SignedOutAt %v, want %v", s.SignedOutAt, c.want)
+			}
+		})
+	}
+}
+
 func transcript(reply time.Time, next string) string {
 	out := fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":"go"}}`+"\n", reply.Add(-time.Minute).Format(time.RFC3339))
 	if next != "" {

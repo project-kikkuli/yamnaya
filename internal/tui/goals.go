@@ -992,8 +992,8 @@ func (m Model) goalInput(text string) (tea.Model, tea.Cmd) {
 		ids, subtree, board := m.steer, m.subtree, m.board
 		m.picked = nil
 		return m, m.do(func() (string, error) {
-			n, err := m.core.Steer(board, ids, subtree, true, text)
-			return fmt.Sprintf("sent to %s", plural(n, "manager")), err
+			said, err := m.core.Steer(board, ids, subtree, true, text)
+			return strings.Join(said, "; "), err
 		})
 	}
 	return m, nil

@@ -648,8 +648,10 @@ func goalSendCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			}
 			_, callErr := e.core.Calling(os.Getpid(), os.Getenv)
 			owner := errors.Is(callErr, core.ErrNotFound) && !relayed
-			n, err := e.core.Steer(b, strings.Split(args[0], ","), subtree, owner, strings.Join(args[1:], " "))
-			fmt.Fprintf(cmd.OutOrStdout(), "sent to %d\n", n)
+			said, err := e.core.Steer(b, strings.Split(args[0], ","), subtree, owner, strings.Join(args[1:], " "))
+			for _, line := range said {
+				fmt.Fprintln(cmd.OutOrStdout(), line)
+			}
 			return err
 		}),
 	}

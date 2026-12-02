@@ -131,6 +131,9 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 		reviews := reviewPoll{fetch: gh.Requests, authored: gh.Authored, every: 5 * time.Minute}
 		linear := &linearPoll{dir: dir, every: 5 * time.Minute}
 		docs := &docSweeper{dir: dir, every: 3 * time.Minute, recheck: 15 * time.Minute, pace: 350 * time.Millisecond, api: os.Getenv("YAMNAYA_NOTION_API")}
+		if !once {
+			go relayLoop(ctx, e.core, interval, cmd.ErrOrStderr())
+		}
 		if discover && !once {
 			go docs.run(ctx, e.core.Store, cmd.ErrOrStderr())
 			go linear.run(ctx, e.core.Store, cmd.ErrOrStderr())
@@ -177,6 +180,9 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			})
 			if discover {
 				err = errors.Join(err, reviews.poll(ctx, e.core), docSweepErrors(e.core.Store))
+			}
+			if once {
+				err = errors.Join(err, relayHosts(e.core))
 			}
 			if abandoned(dir) {
 				return endAbandoned(e.core, dir, cmd.ErrOrStderr())
@@ -234,6 +240,21 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 	return cmd
 }
 
+// relayLoop syncs with the other hosts every interval on its own, as a host that does not answer holds a round trip for minutes and
+// the serve pass must not wait on it.
+func relayLoop(ctx context.Context, c *core.Core, interval time.Duration, log io.Writer) {
+	for {
+		if err := relayHosts(c); err != nil {
+			fmt.Fprintln(log, err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
 // serveCycle is one pass of ym serve; each of seen gets the board it worked from.
 func serveCycle(c *core.Core, seen ...func(core.Board)) error {
 	b, err := c.Board()
@@ -261,9 +282,6 @@ func serveCycle(c *core.Core, seen ...func(core.Board)) error {
 	}
 	if l, ok := c.Launches.(launcher); ok {
 		failures = append(failures, l.RecoverProfiles(b), l.Failover(b), l.ChiefWorkspaces(b), l.unstall(time.Now()))
-	}
-	if err = relayHosts(c); err != nil {
-		failures = append(failures, err)
 	}
 	failures = append(failures, c.Loop(b))
 	return errors.Join(append(failures, c.Brief(b))...)

@@ -379,13 +379,14 @@ func (o Org) lookup(ref string) (Manager, error) {
 }
 
 // Steer sends text to each manager or chief refs names, and with subtree to everyone below a chief too; owner marks it the owner's
-// own words, as against a chief's.
-func (c *Core) Steer(b Board, refs []string, subtree, owner bool, text string) (int, error) {
+// own words, as against a chief's. It says, per recipient, whether the text reached the session or waits, and for what.
+func (c *Core) Steer(b Board, refs []string, subtree, owner bool, text string) ([]string, error) {
 	o, err := c.LoadOrg()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	sent := map[string]bool{}
+	var said []string
 	var errs []error
 	remote := func(host, id string, below bool) {
 		if sent[RemoteKey(host, id)] {
@@ -399,9 +400,12 @@ func (c *Core) Steer(b Board, refs []string, subtree, owner bool, text string) (
 		if !owner {
 			args = append(args, "--relayed")
 		}
-		if _, err := c.RunOrRelay(host, append(args, id, text)...); err != nil {
+		out, err := c.RunOrRelay(host, append(args, id, text)...)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", host, id, err))
+			return
 		}
+		said = append(said, fmt.Sprintf("%s/%s: %s", host, id, strings.TrimSpace(out)))
 	}
 	for _, ref := range refs {
 		if host, rest, ok := c.remoteHost(ref); ok {
@@ -430,12 +434,33 @@ func (c *Core) Steer(b Board, refs []string, subtree, owner bool, text string) (
 				continue
 			}
 			sent[t.ID] = true
-			if err := c.tell(b, t.Session, text, owner); err != nil {
+			out, err := c.steerOne(b, t.Session, text, owner)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", t.Shown(), err))
+				continue
 			}
+			said = append(said, t.Shown()+": "+out)
 		}
 	}
-	return len(sent), errors.Join(errs...)
+	return said, errors.Join(errs...)
+}
+
+// steerOne tells session text and says what became of it.
+func (c *Core) steerOne(b Board, session, text string, owner bool) (string, error) {
+	if !owner {
+		return "not typed: sent from inside an agent session, so it waits as a supervisor directive until that session is idle", c.requestAction(b, session, "directive", "", text)
+	}
+	live, ok := c.reach(b, session)
+	if ok && c.Launches != nil {
+		return c.Launches.Send(live, text)
+	}
+	if err := c.tell(b, session, text, owner); err != nil {
+		return "", err
+	}
+	if !ok {
+		return "not typed: its session is not running, so it waits in ym item inbox", nil
+	}
+	return "sent", nil
 }
 
 // SetArtifact registers the URL of the richer brief the calling manager publishes.
