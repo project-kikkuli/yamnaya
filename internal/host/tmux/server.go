@@ -1,6 +1,7 @@
 package tmux
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -106,6 +107,16 @@ func (h *Host) command(args ...string) *exec.Cmd {
 	return cmd
 }
 
+// answer runs a tmux command on this server and returns what it printed; a server that does not answer within tmuxAnswer is an
+// error, never a wait without end.
+func (h *Host) answer(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxAnswer)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-u", "-L", h.socketName()}, args...)...)
+	cmd.Env = agentEnv(os.Environ())
+	return cmd.CombinedOutput()
+}
+
 // Pane is the one pane of a launched session.
 type Pane struct {
 	Session string
@@ -128,8 +139,7 @@ func (h *Host) Start(conf, name, cwd string, argv []string) (Pane, error) {
 		return Pane{}, err
 	}
 	args := []string{"-f", conf, "new-session", "-d", "-P", "-F", paneFormat, "-s", name, "-c", cwd, "-x", "200", "-y", "50"}
-	cmd := h.command(append(args, script...)...)
-	out, err := cmd.CombinedOutput()
+	out, err := h.answer(append(args, script...)...)
 	if err != nil {
 		return Pane{}, fmt.Errorf("tmux -L %s new-session %s: %w: %s", h.socketName(), name, err, strings.TrimSpace(string(out)))
 	}
@@ -152,7 +162,7 @@ func (h *Host) Respawn(name, cwd string, argv []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.command(append([]string{"respawn-pane", "-k", "-t", p.ID, "-c", cwd}, script...)...).CombinedOutput()
+	out, err := h.answer(append([]string{"respawn-pane", "-k", "-t", p.ID, "-c", cwd}, script...)...)
 	if err != nil {
 		return fmt.Errorf("tmux respawn-pane %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 	}
@@ -161,6 +171,8 @@ func (h *Host) Respawn(name, cwd string, argv []string) error {
 
 // scripted runs argv from a script that deletes itself and execs it: tmux carries a command to its server in one message of at
 // most 16KiB, which an agent's long prompt overflows.
+const taskpolicy = "/usr/sbin/taskpolicy"
+
 func scripted(argv []string) ([]string, error) {
 	f, err := os.CreateTemp("", "ym-start-*.sh")
 	if err != nil {
@@ -168,6 +180,10 @@ func scripted(argv []string) ([]string, error) {
 	}
 	var sb strings.Builder
 	sb.WriteString("rm -f \"$0\"\nexec")
+	if _, err := os.Stat(taskpolicy); err == nil {
+		// Every agent and all it spawns run at utility QoS, which no descendant can lift, so the owner's foreground work stays fast.
+		sb.WriteString(" " + taskpolicy + " -c utility")
+	}
 	for _, a := range argv {
 		sb.WriteString(" '" + strings.ReplaceAll(a, "'", `'\''`) + "'")
 	}
@@ -246,7 +262,7 @@ func parsePane(name, out string) (Pane, error) {
 // Kill ends session name; a session that is already gone is not an error.
 func (h *Host) Kill(name string) error {
 	defer h.forget()
-	out, err := h.command("kill-session", "-t", "="+name).CombinedOutput()
+	out, err := h.answer("kill-session", "-t", "="+name)
 	if err == nil {
 		return nil
 	}
@@ -260,7 +276,7 @@ func (h *Host) Kill(name string) error {
 // KillServer ends the server and every agent running in it; a server that is not running is not an error.
 func (h *Host) KillServer() error {
 	defer h.forget()
-	out, err := h.command("kill-server").CombinedOutput()
+	out, err := h.answer("kill-server")
 	if text := strings.TrimSpace(string(out)); err != nil && !absent(text) {
 		return fmt.Errorf("tmux kill-server: %w: %s", err, text)
 	}

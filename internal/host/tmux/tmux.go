@@ -3,6 +3,7 @@ package tmux
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -70,13 +71,19 @@ type pane struct {
 	id, target, session string
 }
 
+// tmuxAnswer bounds how long ym waits on one tmux command. A tmux server that spins without answering, as a test server once did
+// for hours, makes the command fail as tmux not answering instead of hanging its caller.
+const tmuxAnswer = 30 * time.Second
+
 func (h *Host) run(args ...string) (string, error) {
 	verb := args[0]
 	if h.Socket != "" || (os.Getenv("TMUX") != "" && !h.inside()) {
 		args = append([]string{"-L", h.socketName()}, args...)
 	}
 	// -u keeps tmux from turning the tabs in -F output into underscores when this process has no UTF-8 locale, as under launchd.
-	cmd := exec.Command("tmux", append([]string{"-u"}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxAnswer)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", append([]string{"-u"}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -239,22 +246,25 @@ func (h *Host) Focus(hd core.Handle) (string, error) {
 	return tty, nil
 }
 
-// Split shows hd in a new pane beside ym's own through a grouped session of hd's, so no other client's window moves.
-// The split closes when its client detaches, even in a server that keeps exited panes.
+// Split shows hd in a new pane beside ym's own through a session of its own that links hd's window, so no other client's window
+// moves. The split closes when its client detaches, even in a server that keeps exited panes.
 func (h *Host) Split(hd core.Handle) error {
 	if h.Self == "" || os.Getenv("TMUX") == "" {
 		return core.ErrNoHost
 	}
-	session, err := h.run("display-message", "-p", "-t", hd.ID, "#{session_name}")
-	if err != nil {
+	if _, err := h.run("display-message", "-p", "-t", hd.ID, "#{session_name}"); err != nil {
 		return err
 	}
-	// tmux 3.4 can crash ending a grouped session through destroy-unattached, so the pane ends its session by name.
-	const attach = `trap : HUP; tmux -L "$1" new-session -t "=$2" -s "$3" \; select-window -t "$4" \; select-pane -t "$4"; tmux -L "$1" kill-session -t "=$3"`
+	// A window tmux closes while its process is still starting can leave that process running for good, as a grouped
+	// new-session's throwaway login shell did; the session's first window runs true, which ends by itself, and holds hd's window.
+	const attach = `trap : HUP; tmux -L "$1" new-session -d -s "$2" -n ym-hold /usr/bin/true ym-hold \; set-option -w -t "=$2:ym-hold" remain-on-exit off \; link-window -s "$3" -t "=$2:" &&
+tmux -L "$1" attach-session -t "=$2" \; select-window -t "$3" \; select-pane -t "$3"; tmux -L "$1" kill-session -t "=$2"`
 	split := fmt.Sprintf("ym-split-%d", time.Now().UnixNano())
-	args := []string{"split-window", "-h", "-t", h.Self, "-e", "TMUX=", "sh", "-c", attach, "ym-split", h.socketName(), session, split, hd.ID,
+	args := []string{"split-window", "-h", "-t", h.Self, "-e", "TMUX=", "sh", "-c", attach, "ym-split", h.socketName(), split, hd.ID,
 		";", "set-option", "-p", "remain-on-exit", "off"}
-	if out, err := exec.Command("tmux", args...).CombinedOutput(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxAnswer)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "tmux", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("tmux split-window: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
