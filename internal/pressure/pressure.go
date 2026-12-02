@@ -42,7 +42,8 @@ type Reading struct {
 	AgentMemory   uint64
 }
 
-func (r Reading) shares() (memory, cpu float64) {
+// Shares is the agents' share of used memory and of processor time.
+func (r Reading) Shares() (memory, cpu float64) {
 	if used := r.Memory - min(r.Free, r.Memory); used > 0 {
 		memory = float64(r.AgentMemory) / float64(used)
 	}
@@ -54,7 +55,7 @@ func (r Reading) shares() (memory, cpu float64) {
 
 // strain names the resource the agents strain, memory before processor, and whether it passes the trip and hold bars.
 func (r Reading) strain() (cause string, high, hold bool) {
-	memShare, cpuShare := r.shares()
+	memShare, cpuShare := r.Shares()
 	ram := float64(r.Memory)
 	memHigh := (r.Level >= LevelWarn || float64(r.Swap) >= SwapHigh*ram) && memShare >= ShareHigh
 	memHold := (r.Level >= LevelWarn || float64(r.Swap) >= SwapHold*ram) && memShare >= ShareHold
@@ -72,7 +73,7 @@ func (r Reading) strain() (cause string, high, hold bool) {
 // Reason is "memory: kernel pressure warn, swap 15.5 GiB, agents hold 11.0 GiB (46% of used)" or
 // "cpu: 94% busy, agents use 61% of it".
 func (r Reading) Reason(cause string) string {
-	memShare, cpuShare := r.shares()
+	memShare, cpuShare := r.Shares()
 	switch cause {
 	case "memory":
 		level := map[int]string{0: "unread", 1: "normal", 2: "warn", 4: "critical"}[r.Level]

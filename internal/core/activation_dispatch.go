@@ -41,12 +41,6 @@ func (c *Core) dispatchNativeActions(b Board, o Org, s Live, first Activation, a
 			bytes += len(a.Payload)
 		}
 	}
-	if err := c.CheckLaunch(NewLaunch{Repo: s.Cwd, Harness: s.Harness, Profile: s.Profile}); err != nil {
-		if errors.Is(err, ErrLaunchDeferred) {
-			return c.deferNativeActions(batch, err.Error())
-		}
-		return err
-	}
 	tx, err := c.Store.db.Begin()
 	if err != nil {
 		return err
@@ -139,28 +133,4 @@ func (c *Core) dispatchNativeActions(b Board, o Org, s Live, first Activation, a
 		}
 	}
 	return nil
-}
-
-func (c *Core) deferNativeActions(batch []Activation, reason string) error {
-	tx, err := c.Store.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, action := range batch {
-		result, err := tx.Exec(`UPDATE ym_activations SET error=? WHERE id=? AND state='pending' AND error<>?`, reason, action.ID, reason)
-		if err != nil {
-			return err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed > 0 {
-			if err = c.activationReceiptIn(tx, action, "pending", reason); err != nil {
-				return err
-			}
-		}
-	}
-	return tx.Commit()
 }

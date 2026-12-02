@@ -40,7 +40,13 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 		if err != nil {
 			return &core.LaunchDeferred{Reason: "cannot read machine throttle: " + err.Error()}
 		}
-		if reason := launchMachineReason(host, pool.Cores, load, throttle.On()); reason != "" {
+		sampled, err := pressure.Read(pool.Dir)
+		if err != nil {
+			return &core.LaunchDeferred{Reason: "cannot read ym's share of the machine: " + err.Error()}
+		}
+		reading := sampled.Reading
+		reading.Host = host
+		if reason := launchMachineReason(reading, pool.Cores, load, throttle.On()); reason != "" {
 			return &core.LaunchDeferred{Reason: reason}
 		}
 		path := n.Repo
@@ -62,15 +68,18 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 	}
 }
 
-func launchMachineReason(host pressure.Host, cores int, load float64, throttled bool) string {
+// launchMachineReason holds a launch on memory warn or full cores only while ym's agents hold a quarter of what is used, as the
+// slot throttle does: pressure from other apps is not ym's to relieve by waiting.
+func launchMachineReason(r pressure.Reading, cores int, load float64, throttled bool) string {
 	if throttled {
 		return "machine throttle is on"
 	}
-	if host.Level >= pressure.LevelWarn {
-		return fmt.Sprintf("memory pressure level %d, swap %.1f GiB", host.Level, float64(host.Swap)/(1<<30))
+	memShare, cpuShare := r.Shares()
+	if r.Level >= pressure.LevelWarn && memShare >= pressure.ShareHigh {
+		return fmt.Sprintf("memory pressure level %d, swap %.1f GiB, agents hold %.0f%% of used memory", r.Level, float64(r.Swap)/(1<<30), memShare*100)
 	}
-	if cores > 0 && load >= float64(cores) {
-		return fmt.Sprintf("processor load %.1f across %d cores", load, cores)
+	if cores > 0 && load >= float64(cores) && cpuShare >= pressure.ShareHigh {
+		return fmt.Sprintf("processor load %.1f across %d cores, agents use %.0f%% of it", load, cores, cpuShare*100)
 	}
 	return ""
 }
