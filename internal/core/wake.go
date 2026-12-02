@@ -494,8 +494,10 @@ func (c *Core) inFlight(b Board, o Org, m Manager) bool {
 			}
 		}
 		for _, pr := range s.AllPRs() {
+			// A pull request with no status yet is in flight while it is new; one still unread after the slowest refresh pace,
+			// as one ym cannot read stays, holds nothing up.
 			st, ok := statuses[pr.URL]
-			if !ok || (st.State == "OPEN" && st.Pending > 0) {
+			if (!ok && c.now().Sub(s.lastActive()) < PRSlowest) || (ok && st.State == "OPEN" && st.Pending > 0) {
 				return true
 			}
 		}

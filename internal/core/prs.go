@@ -115,8 +115,9 @@ func prStale(left float64, goal bool) time.Duration {
 }
 
 // RefreshPRs fetches every pull request on the board, written by the owner or still open when last read whose status is missing or stale, active goals' first: in batches from a
-// PRBatch, then one at a time, a few at once, for any a batch answered without. A batch that fails ends the cycle's reads, so a
-// GitHub outage or an exhausted budget never turns into one request per pull request; they stay due for the next cycle.
+// PRBatch, then one at a time, a few at once, for any a batch answered without. A batch that fails, and fails again in both halves,
+// ends the cycle's reads, so a GitHub outage or an exhausted budget never turns into one request per pull request; one pull request
+// that fails every batch it is in is found by halving and recorded unread, so it never starves the others.
 // It never runs on the render path; callers start it in the background.
 func (c *Core) RefreshPRs(b Board) (int, error) {
 	if c.PRs == nil {
@@ -231,13 +232,7 @@ func (c *Core) RefreshPRs(b Board) (int, error) {
 	n := 0
 	if batch, ok := c.PRs.(PRBatch); ok {
 		var left []string
-		for start := 0; start < len(due); start += PRBatchSize {
-			chunk := due[start:min(start+PRBatchSize, len(due))]
-			got, err := batch.PRStatuses(chunk)
-			if err != nil {
-				firstErr, pace.Failed = err, err.Error()
-				break
-			}
+		take := func(chunk []string, got map[string]PRStatus) {
 			for _, url := range chunk {
 				st, ok := got[url]
 				if !ok {
@@ -251,6 +246,52 @@ func (c *Core) RefreshPRs(b Board) (int, error) {
 					continue
 				}
 				n++
+			}
+		}
+		// isolate halves a chunk whose batch failed with err. Both halves failing means GitHub is down or out of budget, and the
+		// cycle ends; else the failing half is halved again until the one pull request at fault is recorded as unread.
+		var isolate func(chunk []string, err error) error
+		isolate = func(chunk []string, err error) error {
+			if len(chunk) == 1 {
+				st := known[chunk[0]]
+				st.State, st.Merge.Error, st.Fetched = "UNKNOWN", err.Error(), now
+				return c.Store.SavePRStatus(chunk[0], st)
+			}
+			halves := [][]string{chunk[:len(chunk)/2], chunk[len(chunk)/2:]}
+			var failed [][]string
+			var errs []error
+			for _, h := range halves {
+				got, herr := batch.PRStatuses(h)
+				if herr != nil {
+					failed, errs = append(failed, h), append(errs, herr)
+					continue
+				}
+				take(h, got)
+			}
+			if len(failed) == 2 {
+				return err
+			}
+			if len(failed) == 1 {
+				return isolate(failed[0], errs[0])
+			}
+			return nil
+		}
+		read := func(chunk []string) error {
+			got, err := batch.PRStatuses(chunk)
+			if err != nil && len(chunk) == 1 {
+				// One pull request alone tells an outage from a fault of its own no better than the batch did.
+				return err
+			}
+			if err != nil {
+				return isolate(chunk, err)
+			}
+			take(chunk, got)
+			return nil
+		}
+		for start := 0; start < len(due); start += PRBatchSize {
+			if err := read(due[start:min(start+PRBatchSize, len(due))]); err != nil {
+				firstErr, pace.Failed = err, err.Error()
+				break
 			}
 		}
 		due = left

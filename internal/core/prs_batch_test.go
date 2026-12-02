@@ -16,6 +16,8 @@ type batchSource struct {
 	now           func() time.Time
 	unreadable    map[string]bool
 	down          bool
+	// poison fails every batch that asks for it, as a URL GitHub rejects fails the whole query.
+	poison string
 }
 
 func (s *batchSource) PRStatuses(urls []string) (map[string]PRStatus, error) {
@@ -24,6 +26,11 @@ func (s *batchSource) PRStatuses(urls []string) (map[string]PRStatus, error) {
 	s.batches++
 	if s.down {
 		return nil, errors.New("GraphQL budget exhausted")
+	}
+	for _, u := range urls {
+		if u == s.poison {
+			return nil, errors.New("variable provided invalid value")
+		}
 	}
 	out := map[string]PRStatus{}
 	for _, u := range urls {
@@ -107,8 +114,52 @@ func TestAFailingBatchNeverFansOutIntoSingleRequests(t *testing.T) {
 	for i := range 500 {
 		b.Sessions = append(b.Sessions, Live{Session: Session{ID: fmt.Sprint(i), Facts: Facts{PRs: []PR{{URL: fmt.Sprintf("https://github.com/acme/app/pull/%d", i+1)}}}}})
 	}
-	if _, err := c.RefreshPRs(b); err == nil || src.batches != 1 || src.ones != 0 {
-		t.Fatalf("err %v, %d batches and %d single requests, want the failure, one batch and none", err, src.batches, src.ones)
+	if _, err := c.RefreshPRs(b); err == nil || src.batches != 3 || src.ones != 0 {
+		t.Fatalf("err %v, %d batches and %d single requests, want the failure, the batch and its two halves, and none", err, src.batches, src.ones)
+	}
+	if known, _ := st.PRStatuses(); len(known) != 0 {
+		t.Fatalf("an outage recorded %d pull requests; every one must stay due", len(known))
+	}
+}
+
+// TestOnePullRequestThatFailsEveryBatchStarvesNoOther keeps one URL GitHub rejects from failing every batch it is in, cycle after
+// cycle: it is found by halving and recorded unread, and every other pull request is read.
+func TestOnePullRequestThatFailsEveryBatchStarvesNoOther(t *testing.T) {
+	for _, at := range []int{0, 37, 119} {
+		t.Run(fmt.Sprintf("poison at %d", at), func(t *testing.T) {
+			st, err := OpenStore(filepath.Join(t.TempDir(), "ym.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { st.Close() })
+			now := time.Date(2026, 10, 22, 9, 0, 0, 0, time.UTC)
+			src := &batchSource{now: func() time.Time { return now }, poison: fmt.Sprintf("https://github.com/acme/app/pull/%d", at+1)}
+			c := &Core{Store: st, PRs: src, Now: func() time.Time { return now }}
+			var b Board
+			for i := range 120 {
+				b.Sessions = append(b.Sessions, Live{Session: Session{ID: fmt.Sprint(i), Facts: Facts{PRs: []PR{{URL: fmt.Sprintf("https://github.com/acme/app/pull/%d", i+1)}}}}})
+			}
+			if _, err := c.RefreshPRs(b); err != nil {
+				t.Fatal(err)
+			}
+			known, err := st.PRStatuses()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range b.Sessions {
+				url := s.PRs[0].URL
+				want := "OPEN"
+				if url == src.poison {
+					want = "UNKNOWN"
+				}
+				if got := known[url].State; got != want {
+					t.Fatalf("%s is %q, want %q", url, got, want)
+				}
+			}
+			if src.ones != 0 {
+				t.Fatalf("%d single requests, want none", src.ones)
+			}
+		})
 	}
 }
 
