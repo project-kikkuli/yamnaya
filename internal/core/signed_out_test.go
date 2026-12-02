@@ -6,30 +6,37 @@ import (
 	"time"
 )
 
-func TestASignedOutManagerReachesTheOwnerAtOnceWithTheLoginCommand(t *testing.T) {
+func TestASignedOutLoginGetsOneOwnerChoreThatClosesOnceItIsSignedIn(t *testing.T) {
 	w := newOrgWorld(t)
 	var shown []string
 	w.core.Notify = func(title, body string) error { shown = append(shown, title+" | "+body); return nil }
+	out, known := true, true
+	w.core.SignedOut = func(harness, profile string) (bool, bool) {
+		return out && profile == "claude-work", known
+	}
 	g, m := w.goal(t, "ship the importer", "/repo/august")
-	w.set(m.Session, func(s *Session) {
-		s.Status, s.Profile, s.SignedOutAt = Idle, "claude-work", w.clock
-		s.Result = "Login expired · Please run /login"
-	})
+	_, m2 := w.goal(t, "fix the exporter", "/repo/august")
+	for _, id := range []string{m.Session, m2.Session} {
+		w.set(id, func(s *Session) { s.Status, s.Profile = Idle, "claude-work" })
+	}
+	chores := func() []Item {
+		items, err := w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []Item
+		for _, it := range items {
+			if it.Recipient == Owner && it.Kind == KindChore && strings.Contains(it.Rec, "ym profiles login claude claude-work") {
+				got = append(got, it)
+			}
+		}
+		return got
+	}
 	for range 3 {
 		w.supervise(t)
 	}
-	items, err := w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var chores []Item
-	for _, it := range items {
-		if it.Recipient == Owner && it.Kind == KindChore && strings.Contains(it.Rec, "ym profiles login claude claude-work") {
-			chores = append(chores, it)
-		}
-	}
-	if len(chores) != 1 || !strings.Contains(chores[0].Question, "claude/claude-work") {
-		t.Fatalf("owner chores %+v, want one naming claude/claude-work and its login command", chores)
+	if got := chores(); len(got) != 1 || !strings.Contains(got[0].Question, "claude/claude-work") {
+		t.Fatalf("owner chores %+v, want one for the login however many sessions run on it", got)
 	}
 	if len(shown) != 1 || !strings.Contains(shown[0], "ym profiles login claude claude-work") {
 		t.Fatalf("notified %q, want once with the login command", shown)
@@ -42,6 +49,22 @@ func TestASignedOutManagerReachesTheOwnerAtOnceWithTheLoginCommand(t *testing.T)
 	got, _ := w.core.Store.Goal(g.ID)
 	if got.State != GoalStuck || !strings.Contains(got.Evidence, "manager pane shows a login prompt") {
 		t.Fatalf("goal %s (%q), want stuck on the login prompt", got.State, got.Evidence)
+	}
+
+	known = false
+	w.supervise(t)
+	if got := chores(); len(got) != 1 {
+		t.Fatalf("owner chores %+v, want the chore kept while the status is unknown", got)
+	}
+	out, known = false, true
+	w.supervise(t)
+	if got := chores(); len(got) != 0 {
+		t.Fatalf("owner chores %+v, want none once the login is signed in", got)
+	}
+	out = true
+	w.supervise(t)
+	if got := chores(); len(got) != 1 || len(shown) != 2 {
+		t.Fatalf("owner chores %+v, notified %q, want a new chore and notification for a new sign-out", got, shown)
 	}
 }
 

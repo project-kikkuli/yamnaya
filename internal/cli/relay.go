@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ func snapshotReport(dir string) *core.RelayUsage {
 }
 
 // relayHosts carries relays between this host and every host ym remote reached that is due a round trip.
-func relayHosts(c *core.Core) error {
+func relayHosts(ctx context.Context, c *core.Core) error {
 	hosts, err := c.Store.KnownHosts()
 	if err != nil || len(hosts) == 0 {
 		return err
@@ -127,6 +128,7 @@ func relayHosts(c *core.Core) error {
 		return nil
 	}
 	r := newRemoteHosts(due, 0, nil)
+	r.ctx = ctx
 	r.synced = func(host string, err error) { relayBackoff.note(host, err, time.Now()) }
 	err = c.SyncRelays(due, r)
 	return errors.Join(err, pushes.check(c, due))

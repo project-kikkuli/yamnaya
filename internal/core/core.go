@@ -152,8 +152,6 @@ type Session struct {
 	Since      time.Time
 	// QuotaAt is when a usage limit ended the session's turn, zero once a later turn starts.
 	QuotaAt time.Time
-	// SignedOutAt is when the harness answered that the session's login is signed out, zero once a later turn starts.
-	SignedOutAt time.Time
 	// Successor is the session this one continued in, set when Status is Moved.
 	Successor string
 	Crew      []Member

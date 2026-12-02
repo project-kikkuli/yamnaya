@@ -518,6 +518,24 @@ waiting:
 	return signedOut, unanswered
 }
 
+// signedOut is serve's read of whether a login is signed out: what its status check last answered, unknown until one has, never waiting.
+func (l launcher) signedOut(harness, id string) (out, known bool) {
+	ps, err := profile.Load(filepath.Dir(l.records.Dir))
+	if err != nil {
+		return false, false
+	}
+	p, err := profile.Find(ps, harness, id)
+	if err != nil {
+		return false, false
+	}
+	l.statuses.ask(p)
+	a, known := l.statuses.answer(p)
+	if !known || answeredUnusable(a.err) {
+		return known, known
+	}
+	return false, a.err == nil
+}
+
 // authentication is switchAuthentication for serve, which must not wait on a process: it reads what the check last answered, and says when
 // there is no answer yet. Anywhere else someone is waiting, so it asks.
 func (l launcher) authentication(p profile.Profile, cwd string) error {

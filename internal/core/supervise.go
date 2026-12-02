@@ -249,17 +249,17 @@ func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error
 	was := g.State
 	g.State, g.AckedAt = GoalStuck, timeZero
 	g.Evidence = fmt.Sprintf("%snothing moved since %s", quietEvidence, g.LastMovedAt.Local().Format(time.DateTime))
-	g.Evidence += lastSeen(b, m)
+	g.Evidence += c.lastSeen(b, m)
 	return c.saveStuck(g, was)
 }
 
 // lastSeen is what ym last saw of the manager, for the evidence of a goal that stopped moving.
-func lastSeen(b Board, m Manager) string {
+func (c *Core) lastSeen(b Board, m Manager) string {
 	s, ok := b.Session(m.Session)
 	switch {
 	case !ok:
 		return "; manager session not on the board"
-	case !s.SignedOutAt.IsZero():
+	case c.signedOut(s):
 		login, cmd := loginOf(s.Session)
 		return fmt.Sprintf("; manager pane shows a login prompt: %s is signed out (%s)", login, cmd)
 	case s.Prompt != nil:

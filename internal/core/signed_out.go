@@ -1,6 +1,11 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
+
+const loginCmdPrefix = "ym profiles login "
 
 // loginOf is the session's harness login, as harness/profile, and the command that signs it back in.
 func loginOf(s Session) (login, cmd string) {
@@ -8,7 +13,16 @@ func loginOf(s Session) (login, cmd string) {
 	if id == "" {
 		id = "default"
 	}
-	return s.Harness + "/" + id, fmt.Sprintf("ym profiles login %s %s", s.Harness, id)
+	return s.Harness + "/" + id, loginCmdPrefix + s.Harness + " " + id
+}
+
+// signedOut is whether the session's login is known to be signed out now.
+func (c *Core) signedOut(s Live) bool {
+	if c.SignedOut == nil || s.Remote != "" {
+		return false
+	}
+	out, known := c.SignedOut(s.Harness, s.Profile)
+	return known && out
 }
 
 // signedOutWho names a signed-out session for the owner: the manager of its goal, or the session itself.
@@ -22,33 +36,41 @@ func signedOutWho(o Org, s Live) string {
 	return "session " + Short(s.Key())
 }
 
-// noticeSignedOut gives the owner one chore per login a local session finds signed out, with the command that signs it in, and a
-// notification, once per sign-out.
+// noticeSignedOut keeps one open owner chore per signed-out login a local session runs on, with the command that signs it in and a
+// notification when filed, and closes it once the login's status says it is signed in.
 func (c *Core) noticeSignedOut(b Board, o Org) error {
-	filed, err := c.Store.Items(ItemFilter{Sessions: []string{"ym"}})
+	if c.SignedOut == nil {
+		return nil
+	}
+	open, err := c.Store.Items(ItemFilter{Sessions: []string{"ym"}, States: []string{ItemOpen, ItemSnoozed}})
 	if err != nil {
 		return err
 	}
-	done := map[string]bool{}
+	filed := map[string]bool{}
+	for _, it := range open {
+		if it.Kind != KindChore || len(it.Evidence) == 0 || !strings.HasPrefix(it.Evidence[0], loginCmdPrefix) {
+			continue
+		}
+		harness, id, _ := strings.Cut(strings.TrimPrefix(it.Evidence[0], loginCmdPrefix), " ")
+		if out, known := c.SignedOut(harness, id); known && !out {
+			if _, err := c.Store.Transition(it.Key(), ItemDismissed, harness+"/"+id+" is signed in again, so ym closed this chore"); err != nil {
+				return err
+			}
+			continue
+		}
+		filed[it.Evidence[0]] = true
+	}
 	for _, s := range b.Sessions {
-		if s.Remote != "" || s.SignedOutAt.IsZero() {
+		if !c.signedOut(s) {
 			continue
 		}
 		login, cmd := loginOf(s.Session)
-		do := clip("Sign in "+login, MaxDoLine)
-		if done[do] {
+		if filed[cmd] {
 			continue
 		}
-		done[do] = true
-		known := false
-		for _, it := range filed {
-			known = known || it.DoLine == do && !it.CreatedAt.Before(s.SignedOutAt)
-		}
-		if known {
-			continue
-		}
-		it := Item{Kind: KindChore, DoLine: do, Recipient: Owner, Session: "ym", CreatedAt: c.now(), Evidence: []string{cmd},
-			Question: fmt.Sprintf("Login %s is signed out: %s shows a login prompt and can do nothing until it is signed in.", login, signedOutWho(o, s)),
+		filed[cmd] = true
+		it := Item{Kind: KindChore, DoLine: clip("Sign in "+login, MaxDoLine), Recipient: Owner, Session: "ym", CreatedAt: c.now(), Evidence: []string{cmd},
+			Question: fmt.Sprintf("Login %s is signed out: %s can do nothing until it is signed in.", login, signedOutWho(o, s)),
 			Rec:      "Run " + cmd + ", then message the session so it retries its turn."}
 		it.Scope = c.ScopeOf(b, it.Session)
 		if _, err := c.Store.addItem(it); err != nil {

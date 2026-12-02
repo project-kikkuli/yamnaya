@@ -45,6 +45,8 @@ type remoteHosts struct {
 	// held is the last snapshot read from each host; stored finds one an earlier process kept, nil when none is kept.
 	held   map[string]heldBoard
 	stored func(host string) []byte
+	// ctx cancels every ssh in flight, nil cancels none.
+	ctx context.Context
 	// synced hears how each relay round trip went, nil when nothing listens.
 	synced func(host string, err error)
 }
@@ -250,7 +252,7 @@ func boardCommand(since string) string {
 // board is the snapshot host holds, whole, however it travelled.
 func (r *remoteHosts) board(host string) ([]byte, error) {
 	h := r.holding(host)
-	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+	ctx, cancel := context.WithTimeout(r.parent(), r.timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, r.ssh, append(sshArgs(host, "-o", "BatchMode=yes"), boardCommand(h.token))...)
 	c.WaitDelay = time.Second
@@ -299,6 +301,13 @@ func (r *remoteHosts) drop(host string) {
 	exec.CommandContext(ctx, r.ssh, sshArgs(host, "-O", "exit")...).Run()
 }
 
+func (r *remoteHosts) parent() context.Context {
+	if r.ctx == nil {
+		return context.Background()
+	}
+	return r.ctx
+}
+
 func (r *remoteHosts) Run(host string, args ...string) (string, error) {
 	out, err := r.call(host, nil, args...)
 	if err != nil {
@@ -309,7 +318,7 @@ func (r *remoteHosts) Run(host string, args ...string) (string, error) {
 
 // Reach runs nothing on host, failing with core.ErrUnreachable when ssh cannot reach it within its connect timeout.
 func (r *remoteHosts) Reach(host string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+	ctx, cancel := context.WithTimeout(r.parent(), r.timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, r.ssh, append(sshArgs(host, "-o", "BatchMode=yes"), "true")...)
 	c.WaitDelay = time.Second
@@ -330,7 +339,7 @@ func (r *remoteHosts) Reach(host string) error {
 
 // call runs ym args on host with stdin; an ssh that cannot reach the host fails with core.ErrUnreachable.
 func (r *remoteHosts) call(host string, stdin []byte, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*r.timeout)
+	ctx, cancel := context.WithTimeout(r.parent(), 2*r.timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, r.ssh, append(sshArgs(host, "-o", "BatchMode=yes"), remoteCommand(args))...)
 	c.WaitDelay = time.Second

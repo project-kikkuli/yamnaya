@@ -63,7 +63,10 @@ type Core struct {
 	undeliveredMu sync.Mutex
 	undelivered   map[string]string
 	// Notify raises a desktop notification for the owner; nil raises none.
-	Notify    func(title, body string) error
+	Notify func(title, body string) error
+	// SignedOut says whether a login, by harness and profile, is signed out now, known false until its cached native status check
+	// answers; nil knows none.
+	SignedOut func(harness, profile string) (signedOut, known bool)
 	KeepAlive func() error
 	// Warning is what the board shows when it opens, such as files in ym's state another user owns.
 	Warning string

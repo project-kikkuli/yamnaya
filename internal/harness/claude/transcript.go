@@ -159,8 +159,6 @@ type scan struct {
 	UserAt         time.Time
 	QuotaAt        time.Time
 	QuotaSidechain bool
-	// SignedOutAt is when Claude answered the main thread that its login is signed out, until a later turn.
-	SignedOutAt time.Time
 	// IdleCompact is when Claude compacted the conversation between turns, until a turn starts; its native state stays busy after that.
 	IdleCompact time.Time
 	Invalid     bool
@@ -242,10 +240,7 @@ func (t *scan) add(r record) {
 			return
 		}
 		t.IdleCompact = time.Time{}
-		t.QuotaAt, t.SignedOutAt = time.Time{}, time.Time{}
-		if r.Type == "assistant" && r.IsAPIError && r.Error == "authentication_failed" && !r.IsSidechain {
-			t.SignedOutAt = r.Timestamp
-		}
+		t.QuotaAt = time.Time{}
 		if r.Type == "assistant" && r.IsAPIError && r.Error == "rate_limit" {
 			t.QuotaAt = r.Timestamp
 			t.QuotaSidechain = r.IsSidechain

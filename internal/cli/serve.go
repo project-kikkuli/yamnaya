@@ -68,6 +68,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			l.statuses = &statusChecks{}
 			defer l.statuses.Close()
 			e.core.Launches = l
+			e.core.SignedOut = l.signedOut
 		}
 		self, _ := os.Executable()
 		started, _ := os.Stat(self)
@@ -182,7 +183,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 				err = errors.Join(err, reviews.poll(ctx, e.core), docSweepErrors(e.core.Store))
 			}
 			if once {
-				err = errors.Join(err, relayHosts(e.core))
+				err = errors.Join(err, relayHosts(ctx, e.core))
 			}
 			if abandoned(dir) {
 				return endAbandoned(e.core, dir, cmd.ErrOrStderr())
@@ -244,7 +245,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 // the serve pass must not wait on it.
 func relayLoop(ctx context.Context, c *core.Core, interval time.Duration, log io.Writer) {
 	for {
-		if err := relayHosts(c); err != nil {
+		if err := relayHosts(ctx, c); err != nil {
 			fmt.Fprintln(log, err)
 		}
 		select {

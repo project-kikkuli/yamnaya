@@ -498,7 +498,6 @@ func (a *Adapter) readFresh(p proc.Proc, st state, ok bool, now time.Time) core.
 	if !sc.QuotaSidechain {
 		s.QuotaAt = sc.QuotaAt
 	}
-	s.SignedOutAt = sc.SignedOutAt
 	s.Task = sc.First
 	if s.Ask == "" {
 		s.Ask = sc.LastPrompt
