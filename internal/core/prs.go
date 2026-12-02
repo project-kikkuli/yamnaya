@@ -1,7 +1,6 @@
 package core
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -79,10 +78,6 @@ type PRBatch interface {
 	PRStatuses(urls []string) (map[string]PRStatus, error)
 }
 
-// ErrUnreadable marks a PRBatch error caused by the pull requests asked for, such as a URL GitHub rejects or a resource it will
-// not show, as against a failure of GitHub, the network or the budget.
-var ErrUnreadable = errors.New("pull request unreadable")
-
 // PRBatchSize is how many pull requests RefreshPRs asks a PRBatch for at once.
 const PRBatchSize = 50
 
@@ -120,9 +115,8 @@ func prStale(left float64, goal bool) time.Duration {
 }
 
 // RefreshPRs fetches every pull request on the board, written by the owner or still open when last read whose status is missing or stale, active goals' first: in batches from a
-// PRBatch, then one at a time, a few at once, for any a batch answered without. A batch that fails, and fails again in both halves,
-// ends the cycle's reads, so a GitHub outage or an exhausted budget never turns into one request per pull request; one pull request
-// that fails every batch it is in is found by halving and recorded unread, so it never starves the others.
+// PRBatch, then one at a time, a few at once, for any a batch answered without. A batch that fails ends the cycle's reads, so a
+// GitHub outage or an exhausted budget never turns into one request per pull request; they stay due for the next cycle.
 // It never runs on the render path; callers start it in the background.
 func (c *Core) RefreshPRs(b Board) (int, error) {
 	if c.PRs == nil {
@@ -237,7 +231,13 @@ func (c *Core) RefreshPRs(b Board) (int, error) {
 	n := 0
 	if batch, ok := c.PRs.(PRBatch); ok {
 		var left []string
-		take := func(chunk []string, got map[string]PRStatus) {
+		for start := 0; start < len(due); start += PRBatchSize {
+			chunk := due[start:min(start+PRBatchSize, len(due))]
+			got, err := batch.PRStatuses(chunk)
+			if err != nil {
+				firstErr, pace.Failed = err, err.Error()
+				break
+			}
 			for _, url := range chunk {
 				st, ok := got[url]
 				if !ok {
@@ -251,47 +251,6 @@ func (c *Core) RefreshPRs(b Board) (int, error) {
 					continue
 				}
 				n++
-			}
-		}
-		// isolate halves a chunk whose batch failed with err until the pull requests GitHub rejects are found and recorded as
-		// unread. An error that is not about the request itself (budget, network, outage) ends the cycle and leaves the rest due.
-		var isolate func(chunk []string, err error) error
-		isolate = func(chunk []string, err error) error {
-			if !errors.Is(err, ErrUnreadable) && len(chunk) == 1 {
-				return err
-			}
-			if len(chunk) == 1 {
-				st := known[chunk[0]]
-				st.State, st.Merge.Error, st.Fetched = "UNKNOWN", err.Error(), now
-				return c.Store.SavePRStatus(chunk[0], st)
-			}
-			for _, h := range [][]string{chunk[:len(chunk)/2], chunk[len(chunk)/2:]} {
-				got, herr := batch.PRStatuses(h)
-				if herr == nil {
-					take(h, got)
-					continue
-				}
-				if !errors.Is(herr, ErrUnreadable) {
-					return herr
-				}
-				if ierr := isolate(h, herr); ierr != nil {
-					return ierr
-				}
-			}
-			return nil
-		}
-		read := func(chunk []string) error {
-			got, err := batch.PRStatuses(chunk)
-			if err != nil {
-				return isolate(chunk, err)
-			}
-			take(chunk, got)
-			return nil
-		}
-		for start := 0; start < len(due); start += PRBatchSize {
-			if err := read(due[start:min(start+PRBatchSize, len(due))]); err != nil {
-				firstErr, pace.Failed = err, err.Error()
-				break
 			}
 		}
 		due = left
