@@ -1063,7 +1063,7 @@ func TestWireAPaneBackAtItsPromptReadsThroughTheRecord(t *testing.T) {
 					before := w.bar(t, w.def)
 					after, _ := w.walled(t, file)
 					w.screen(t, w.def, after, "idle")
-					time.Sleep(300 * time.Millisecond)
+					w.shows(t, w.def, after)
 					w.pass(t, time.Minute)
 					w.pass(t, time.Minute)
 					if row := w.rowText(t); !strings.Contains(row, "stopped at its limit earlier") || !strings.Contains(row, "resets ") {
@@ -1111,7 +1111,7 @@ func TestWireAHeldPromptAfterEscLandsOnTheFooter(t *testing.T) {
 		footer, _ := w.walled(t, "walled-a-first-landing.txt")
 		putProfileFile(t, w.transcript(t, w.def), wireWall(w.clock.Add(-time.Minute))+wireWall(w.clock.Add(time.Second)))
 		w.screen(t, w.def, footer, "idle")
-		time.Sleep(300 * time.Millisecond)
+		w.shows(t, w.def, footer)
 		w.pass(t, time.Minute)
 		w.pass(t, time.Minute)
 		if got := w.bar(t, w.def); !got.Stopped.After(first.Stopped) || !got.Held {
@@ -1323,7 +1323,7 @@ func TestWireAReloginBarsTheAccountThatStopped(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.screen(t, w.def, wireDialog(t), "waiting")
-		time.Sleep(300 * time.Millisecond)
+		w.shows(t, w.def, wireDialog(t))
 		for range 2 {
 			w.pass(t, time.Minute)
 		}
@@ -1940,8 +1940,8 @@ func TestWireTheFirstLandingAfterAStopClaimsIt(t *testing.T) {
 			w.exhaust(t, w.work, w.other)
 			w.screen(t, w.def, wireDialog(t), "waiting")
 			w.land(t)
-			w.addSession(t, 1, w.def)
-			time.Sleep(time.Second)
+			w.up(t, w.addSession(t, 1, w.def))
+			w.shows(t, w.def, wireDialog(t))
 			w.pass(t, time.Minute)
 			*w.clock = w.bar(t, w.def).Until
 			before := len(w.starts(t))
@@ -1949,7 +1949,8 @@ func TestWireTheFirstLandingAfterAStopClaimsIt(t *testing.T) {
 				w.pass(t, 20*time.Second)
 			}
 			if got := len(w.starts(t)) - before; got != 1 {
-				t.Fatalf("%d landings inside the claim", got)
+				rec, _ := w.l.records.Find(w.rec.Key)
+				t.Fatalf("%d landings inside the claim: starts %q, record %+v, row %q", got, w.starts(t), rec, w.rowText(t))
 			}
 		})
 		t.Run("moving onto a login whose stop was never tested", func(t *testing.T) {
@@ -1963,7 +1964,8 @@ func TestWireTheFirstLandingAfterAStopClaimsIt(t *testing.T) {
 			w.screen(t, w.def, wireDialog(t), "waiting")
 			w.land(t)
 			second := w.addSession(t, 1, w.def)
-			time.Sleep(time.Second)
+			w.up(t, second)
+			w.shows(t, w.def, wireDialog(t))
 			for range 3 {
 				w.pass(t, 20*time.Second)
 			}
@@ -2115,7 +2117,7 @@ func TestWireASilentDialogSeenBeforeEscStaysAStop(t *testing.T) {
 		w.pass(t, time.Minute)
 		after, _ := w.walled(t, "walled-d-esc-dialog.txt")
 		w.screen(t, w.def, after, "idle")
-		time.Sleep(300 * time.Millisecond)
+		w.shows(t, w.def, after)
 		w.pass(t, time.Minute)
 		if rec, _ := w.l.records.Find(w.rec.Key); rec.Profile != "default" {
 			t.Fatalf("on %q", rec.Profile)
@@ -2526,6 +2528,7 @@ func TestWireASessionStoppedThenFailedComesBack(t *testing.T) {
 				w.exhaust(t, w.work, w.other)
 				w.screen(t, w.def, wireDialog(t), "waiting")
 				w.land(t)
+				w.shows(t, w.def, wireDialog(t))
 				w.pass(t, time.Minute)
 				*w.clock = w.bar(t, w.def).Until
 				path := os.Getenv("PATH")
@@ -2545,10 +2548,12 @@ func TestWireASessionStoppedThenFailedComesBack(t *testing.T) {
 					}
 				}
 				w.pass(t, time.Minute)
-				time.Sleep(500 * time.Millisecond)
 				want := 2
 				if c.owner {
 					want = 1
+					time.Sleep(500 * time.Millisecond)
+				} else {
+					w.settle(t, want)
 				}
 				if got := len(w.starts(t)); got != want {
 					t.Fatalf("%d landings, want %d", got, want)
@@ -2705,7 +2710,7 @@ func TestWireAPortQueuedWhileBusyIsNotMadeOnceALoginIsUsable(t *testing.T) {
 				w.row(t, w.work, -1, 10, w.clock.Add(24*time.Hour))
 				putProfileFile(t, w.transcript(t, w.def), wireTurn(profileConversation, time.Now()))
 				w.screen(t, w.def, wireIdle, "idle")
-				time.Sleep(300 * time.Millisecond)
+				w.shows(t, w.def, wireIdle)
 				for range 3 {
 					w.pass(t, time.Minute)
 				}
@@ -2928,11 +2933,11 @@ func TestWireAFalseStopClearsAcrossAFleetUnlessOneShowsIt(t *testing.T) {
 				w.pass(t, 20*time.Second)
 				text, _ := w.walled(t, "walled-a-first-landing.txt")
 				w.screen(t, w.def, text, "idle")
-				time.Sleep(400 * time.Millisecond)
+				w.shows(t, w.def, text)
 				w.pass(t, 20*time.Second)
 				if !showing {
 					w.screen(t, w.def, wireIdle, "idle")
-					time.Sleep(400 * time.Millisecond)
+					w.shows(t, w.def, wireIdle)
 				}
 				for range 6 {
 					w.pass(t, 20*time.Second)
@@ -3135,8 +3140,10 @@ func TestWireADeliveryInTheBoxIsNoDraft(t *testing.T) {
 		rule := strings.Repeat("─", 40)
 		footer := "  ⚠ Usage limit reached · limit resets 3am\n    Continuing automatically at 3am · esc to cancel\n"
 		w := newWireWorld(t)
-		w.screen(t, w.def, "✻ Worked for 1s\n"+rule+"\n❯ ym: a delivery from your manager\n"+rule+"\n"+footer, "idle")
+		box := "✻ Worked for 1s\n" + rule + "\n❯ ym: a delivery from your manager\n" + rule + "\n" + footer
+		w.screen(t, w.def, box, "idle")
 		w.land(t)
+		w.shows(t, w.def, box)
 		if _, err := w.c.Store.AddMessage(profileConversation, "ym: a delivery from your manager", core.MsgUncertain); err != nil {
 			t.Fatal(err)
 		}
