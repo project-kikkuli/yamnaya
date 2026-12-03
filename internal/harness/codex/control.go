@@ -34,9 +34,19 @@ func ConnectControl(path string) (*ControlClient, error) {
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 || !ownSocket(info.Sys()) {
 		return nil, fmt.Errorf("%w: socket unavailable or not private", ErrNoControl)
 	}
-	conn, err := net.DialTimeout("unix", path, 3*time.Second)
+	var conn net.Conn
+	conn, err = net.DialTimeout("unix", path, 3*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("supervisor connection: %w", err)
+	}
+	// A link reaches Codex's shared app-server daemon, which speaks WebSocket where a socket of its own spoke lines.
+	if link, err := os.Lstat(path); err == nil && link.Mode()&os.ModeSymlink != 0 {
+		ws, err := upgradeWebSocket(conn)
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+		conn = ws
 	}
 	c := &ControlClient{conn: conn, read: bufio.NewReaderSize(conn, 64*1024)}
 	if err := c.Call("initialize", struct {

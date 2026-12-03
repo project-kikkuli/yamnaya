@@ -8,6 +8,7 @@ var Commands = map[string]string{
 	"ym action retry":     "Y",
 	"ym launch list":      "Y",
 	"ym launch retry":     "Y",
+	"ym launch move":      "Y",
 	"ym mcp add":          "F",
 	"ym mcp check":        "F",
 	"ym mcp list":         "F",

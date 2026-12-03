@@ -22,7 +22,7 @@ func TestTheControlWaitsForTheNativeServerToListenOnTheSocketItBound(t *testing.
 		wantErr string
 	}{
 		{name: "listening a moment after it binds", listen: 200 * time.Millisecond},
-		{name: "a link to the shared daemon's socket", listen: 200 * time.Millisecond, linked: true},
+		{name: "a link to the shared daemon's socket, greeted as a WebSocket", listen: 200 * time.Millisecond, linked: true, wantErr: "websocket upgrade"},
 		{name: "bound and never listening", listen: -1, wantErr: "did not become ready"},
 		{name: "exiting before it listens", listen: -1, exits: true, wantErr: errControlExited.Error()},
 	} {

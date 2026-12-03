@@ -2,9 +2,14 @@ package codex
 
 import (
 	"bufio"
+	"crypto/sha1"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -149,20 +154,62 @@ func TestControlConnectionAdmitsOnlyTheOwnersPrivateSocket(t *testing.T) {
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		r := bufio.NewReader(conn)
-		r.ReadString('\n')
-		conn.Write([]byte(`{"id":1,"result":{}}` + "\n"))
-		r.ReadString('\n')
-	}()
+	initialized := make(chan string, 1)
+	go serveWebSocketControl(listener, initialized)
 	c, err := ConnectControl(link)
 	if err != nil {
 		t.Fatalf("link to the owner's private socket, as Codex's shared daemon leaves one, refused: %v", err)
 	}
-	c.Close()
+	defer c.Close()
+	if got := <-initialized; got != "initialized" {
+		t.Fatalf("the daemon heard %q after initialize, want initialized", got)
+	}
+}
+
+// serveWebSocketControl answers one client as Codex's app-server daemon does: a WebSocket upgrade, then initialize, then it
+// reports the method of the next message.
+func serveWebSocketControl(l net.Listener, next chan<- string) {
+	conn, err := l.Accept()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	req, err := http.ReadRequest(r)
+	if err != nil {
+		return
+	}
+	sum := sha1.Sum([]byte(req.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+	read := func() []byte {
+		head := make([]byte, 2)
+		if _, err := io.ReadFull(r, head); err != nil {
+			return nil
+		}
+		n := int(head[1] & 0x7f)
+		if n == 126 {
+			ext := make([]byte, 2)
+			io.ReadFull(r, ext)
+			n = int(ext[0])<<8 | int(ext[1])
+		}
+		mask := make([]byte, 4)
+		io.ReadFull(r, mask)
+		body := make([]byte, n)
+		io.ReadFull(r, body)
+		for i := range body {
+			body[i] ^= mask[i%4]
+		}
+		return body
+	}
+	var msg struct {
+		ID     int    `json:"id"`
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(read(), &msg) != nil || msg.Method != "initialize" {
+		return
+	}
+	reply := []byte(`{"id":` + fmt.Sprint(msg.ID) + `,"result":{}}`)
+	conn.Write(append([]byte{0x81, 0x7e, byte(len(reply) >> 8), byte(len(reply))}, reply...))
+	json.Unmarshal(read(), &msg)
+	next <- msg.Method
 }
