@@ -547,15 +547,20 @@ func (c *Core) outgoing() ([]Relay, error) {
 // ServeSync answers a host that reaches this one: it records the names that host uses, drops the relays it confirms, takes in what
 // it carries, and hands back everything this host still has to deliver.
 func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
-	if req.Start != nil && req.Peers == nil {
+	courier := req.From
+	if req.Start != nil {
 		prior, err := c.Store.RelaySelf()
 		if err != nil {
 			return RelayReply{}, err
 		}
-		req.Peers = prior.Peers
+		if req.Peers == nil {
+			req.Peers = prior.Peers
+		}
+		// A host that only starts work here does not carry this host's relays.
+		courier = prior.Courier
 	}
 	if req.As != "" && req.From != "" {
-		if err := c.Store.setRelaySelf(RelaySelf{Name: req.As, Courier: req.From, Peers: req.Peers, At: c.now()}); err != nil {
+		if err := c.Store.setRelaySelf(RelaySelf{Name: req.As, Courier: courier, Peers: req.Peers, At: c.now()}); err != nil {
 			return RelayReply{}, err
 		}
 		if err := c.Store.SeeVersion(req.From, req.Version, c.now()); err != nil {

@@ -1021,3 +1021,17 @@ func TestRemoteAskRechecksTheFilingHostsFactsBeforeActivatingAChief(t *testing.T
 		})
 	}
 }
+
+func TestWorkStartedOnTheOwnersHostLeavesItCarryingItsOwnRelays(t *testing.T) {
+	f := newFleet(t)
+	for _, self := range []RelaySelf{{Name: "a"}, {}} {
+		if err := f.a.core.Store.setRelaySelf(self); err != nil {
+			t.Fatal(err)
+		}
+		f.a.core.ServeSync(RelaySync{From: "b", As: "a", Start: &RemoteAssignment{Origin: "b", Host: "a"}})
+		f.a.core.StartWork(RemoteAssignment{Origin: "b", Host: "a"})
+		if got, _ := f.a.core.Store.RelaySelf(); got.Courier != "" || got.Name != "a" {
+			t.Fatalf("starting work on the owner's host made it %+v", got)
+		}
+	}
+}
