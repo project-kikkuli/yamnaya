@@ -121,15 +121,8 @@ func (c *Core) startPendingLaunchLocked(id string) (Started, error) {
 	if err := json.Unmarshal([]byte(body), &n); err != nil {
 		return Started{}, err
 	}
-	if n.Assignment != "" {
-		var allowed int
-		if err := c.Store.db.QueryRow(`SELECT count(*) FROM ym_assignments a JOIN ym_goals g ON a.goal='goal'||g.num WHERE a.id=? AND a.state='outstanding' AND a.report=0 AND g.state NOT IN ('done','dropped','killed')`, n.Assignment).Scan(&allowed); err != nil {
-			return Started{}, err
-		}
-		if allowed == 0 {
-			_, err := c.Store.db.Exec(`UPDATE ym_pending_launches SET state='cancelled',result='assignment no longer outstanding' WHERE id=?`, id)
-			return Started{Message: "assignment no longer outstanding"}, err
-		}
+	if cancelled, err := c.cancelSettled(id, n); cancelled || err != nil {
+		return Started{Message: "assignment no longer outstanding"}, err
 	}
 	err := c.CheckLaunch(n)
 	var deferred *LaunchDeferred
@@ -164,6 +157,19 @@ func (c *Core) startPendingLaunchLocked(id string) (Started, error) {
 	}
 	_, err = c.Store.db.Exec(`UPDATE ym_pending_launches SET state='started',reason='',result=? WHERE id=?`, st.Message, id)
 	return st, err
+}
+
+// cancelSettled cancels request id when its assignment is no longer outstanding, as nothing waits for it.
+func (c *Core) cancelSettled(id string, n NewLaunch) (bool, error) {
+	if n.Assignment == "" {
+		return false, nil
+	}
+	var allowed int
+	if err := c.Store.db.QueryRow(`SELECT count(*) FROM ym_assignments a JOIN ym_goals g ON a.goal='goal'||g.num WHERE a.id=? AND a.state='outstanding' AND a.report=0 AND g.state NOT IN ('done','dropped','killed')`, n.Assignment).Scan(&allowed); err != nil || allowed > 0 {
+		return false, err
+	}
+	_, err := c.Store.db.Exec(`UPDATE ym_pending_launches SET state='cancelled',result='assignment no longer outstanding' WHERE id=?`, id)
+	return true, err
 }
 
 func (c *Core) DrainLaunches() error {
@@ -285,6 +291,9 @@ func (c *Core) MoveLaunch(id, host string) (string, error) {
 	var n NewLaunch
 	if err := json.Unmarshal([]byte(body), &n); err != nil {
 		return "", err
+	}
+	if cancelled, err := c.cancelSettled(id, n); cancelled || err != nil {
+		return "assignment no longer outstanding; cancelled instead", err
 	}
 	n.Host = host
 	var out string

@@ -275,3 +275,30 @@ func TestMovedLaunchStartsOnlyOnTheOtherHostForTheSameManager(t *testing.T) {
 		})
 	}
 }
+
+func TestMovingASettledRequestCancelsItInsteadOfLaunching(t *testing.T) {
+	f, _ := remoteWorkFleet(t)
+	g, m := f.a.goal(t, "work", "/repo/app")
+	f.a.core.LaunchAdmission = func(NewLaunch) error { return &LaunchDeferred{Reason: "memory pressure"} }
+	if _, err := f.a.core.StartNew(NewLaunch{Parent: m.Session, Repo: "/repo/app", Prompt: "work", Session: "worker", Source: "settled-work"}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := f.a.core.Store.PendingLaunches()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending %+v, %v", pending, err)
+	}
+	if g, err = f.a.core.Store.Goal(g.ID); err != nil {
+		t.Fatal(err)
+	}
+	g.State = GoalDropped
+	if err := f.a.core.Store.SaveGoal(g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.core.MoveLaunch(pending[0].ID, "b"); err != nil {
+		t.Fatal(err)
+	}
+	syncWork(t, f)
+	if left, _ := f.a.core.Store.PendingLaunches(); len(left) != 0 || len(f.b.launches.starts) != 0 {
+		t.Fatalf("settled request still queued %+v or launched %d", left, len(f.b.launches.starts))
+	}
+}
