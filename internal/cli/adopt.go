@@ -145,14 +145,14 @@ func (l launcher) sendFrom(s core.Live, text string, owner bool) (string, error)
 	if s.Handle != nil && s.Handle.Host == l.srv.Name() {
 		pane = l.pane(s.Handle.ID, s.Harness)
 	}
-	var inbox func(string) bool
+	var inbox func(string) error
 	if len(s.Copies) <= 1 {
-		inbox = func(text string) bool { return l.core.Direct(s.Session, "msg: "+text, owner) }
+		inbox = func(text string) error { return l.core.Direct(s.Session, "msg: "+text, owner) }
 	}
 	return l.send(s.ID, pane, text, inbox)
 }
 
-func (l launcher) send(session string, pane *serverPane, text string, inbox func(string) bool) (string, error) {
+func (l launcher) send(session string, pane *serverPane, text string, inbox func(string) error) (string, error) {
 	off := l.core.Off(session)
 	if off {
 		pane, inbox = nil, nil

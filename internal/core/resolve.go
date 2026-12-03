@@ -56,10 +56,9 @@ func (c *Core) carries(session string) func(id string) bool {
 	}
 }
 
-// Direct hands text to a running session's own inbox, as the owner's own words when owner is set; false when its harness has none
-// or the inbox did not take it.
-func (c *Core) Direct(s Session, text string, owner bool) bool {
-	return c.message(s, text, owner) == nil
+// Direct preserves the native receipt or uncertainty for the caller without falling back to another transport.
+func (c *Core) Direct(s Session, text string, owner bool) error {
+	return c.message(s, text, owner)
 }
 
 func (c *Core) message(s Session, text string, owner bool) error {

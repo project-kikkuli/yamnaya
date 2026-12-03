@@ -81,9 +81,12 @@ func TestSendTypesIntoAFreePaneAndQueuesTheRest(t *testing.T) {
 			snd := Sender{Box: st}
 			var handed []string
 			if strings.HasPrefix(c.name, "not on ym's server, ") {
-				snd.Inbox = func(text string) bool {
+				snd.Inbox = func(text string) error {
 					handed = append(handed, text)
-					return c.out == Sent
+					if c.out == Sent {
+						return nil
+					}
+					return errors.New("native inbox refused delivery")
 				}
 			}
 			m, out, err := snd.Send("s1", p, "  "+message+"\n")
@@ -135,6 +138,33 @@ func TestHoldTypesOnceThePromptClears(t *testing.T) {
 			got, _ := st.Message(m.Seq)
 			if got.State != c.state || (len(c.pane.typed) == 1) != c.typed {
 				t.Fatalf("message %+v, typed %q", got, c.pane.typed)
+			}
+		})
+	}
+}
+
+func TestNativeUnknownOwnerSubmissionRetainsOneNonreplayableMessage(t *testing.T) {
+	for _, receipt := range []error{core.ErrSubmissionUncertain, core.ErrPendingApproval} {
+		t.Run(receipt.Error(), func(t *testing.T) {
+			st := store(t)
+			calls := 0
+			sender := Sender{Box: st, Inbox: func(text string) error { calls++; return receipt }}
+			message, outcome, err := sender.Send("session", nil, "Use CSV")
+			if !errors.Is(err, receipt) || outcome != Uncertain || message.State != core.MsgUncertain || message.Source != "owner" {
+				t.Fatalf("native result=%+v outcome=%v err=%v", message, outcome, err)
+			}
+			for range 4 {
+				pending, err := st.PendingMessages()
+				if err != nil || len(pending) != 0 {
+					t.Fatalf("uncertain message pending: %v err=%v", pending, err)
+				}
+				inbox, err := (&core.Core{Store: st}).TakeMessages("session")
+				if err != nil || len(inbox) != 0 {
+					t.Fatalf("uncertain message returned to inbox: %v err=%v", inbox, err)
+				}
+			}
+			if calls != 1 {
+				t.Fatalf("native sent %d times", calls)
 			}
 		})
 	}

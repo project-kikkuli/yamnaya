@@ -46,8 +46,8 @@ func (o Outcome) String() string {
 type Sender struct {
 	Box  Mailbox
 	Poll time.Duration
-	// Inbox hands text to the session's own inbox when it runs off ym's server; nil or false leaves it for ym item inbox.
-	Inbox func(text string) bool
+	// Inbox preserves native delivery errors; only definite non-delivery may return to the pending inbox.
+	Inbox func(text string) error
 	// Off reports whether the owner turned ym off for a session; Hold leaves its message waiting while it is.
 	Off func(session string) bool
 }
@@ -56,12 +56,31 @@ type Sender struct {
 func (s Sender) Send(session string, pane Pane, text string) (core.Message, Outcome, error) {
 	text = strings.TrimSpace(text)
 	if pane == nil {
-		if s.Inbox != nil && s.Inbox(text) {
-			m, err := s.Box.AddMessage(session, text, core.MsgSent)
-			return m, Sent, err
+		if s.Inbox == nil {
+			m, err := s.Box.AddMessage(session, text, core.MsgPending)
+			return m, Queued, err
 		}
-		m, err := s.Box.AddMessage(session, text, core.MsgPending)
-		return m, Queued, err
+		m, err := s.Box.AddMessage(session, text, core.MsgUncertain)
+		if err != nil {
+			return m, Uncertain, err
+		}
+		err = s.Inbox(text)
+		switch {
+		case err == nil:
+			if err = s.Box.FinishTyping(m.Seq, core.MsgSent); err != nil {
+				return m, Uncertain, errors.Join(core.ErrSubmissionUncertain, err)
+			}
+			m.State = core.MsgSent
+			return m, Sent, nil
+		case errors.Is(err, core.ErrSubmissionUncertain), errors.Is(err, core.ErrPendingApproval):
+			return m, Uncertain, err
+		default:
+			if err = s.Box.Unclaim(m.Seq); err != nil {
+				return m, Queued, err
+			}
+			m, err = s.Box.Message(m.Seq)
+			return m, Queued, err
+		}
 	}
 	shown, live, err := pane.Prompt()
 	switch {

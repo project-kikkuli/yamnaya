@@ -11,7 +11,7 @@ const (
 	MsgPending = "pending"
 	// MsgTyped was typed into the session's pane.
 	MsgTyped = "typed"
-	// MsgUncertain owns a paste attempt whose submission is not confirmed; it is never replayed.
+	// MsgUncertain owns a submission attempt whose receipt is not confirmed; it is never replayed.
 	MsgUncertain = "uncertain"
 	// MsgInbox was handed to the agent by ym item inbox.
 	MsgInbox = "inbox"

@@ -351,10 +351,18 @@ func (c *Core) tell(b Board, session, text string, owner bool) error {
 			_, err := c.Launches.Send(live, text)
 			return err
 		}
-		if err := c.message(live.Session, text, true); err == nil {
-			_, err = c.Store.AddMessage(session, text, MsgSent)
+		message, err := c.Store.AddMessage(session, text, MsgUncertain)
+		if err != nil {
 			return err
 		}
+		err = c.message(live.Session, text, true)
+		if err == nil {
+			return c.Store.FinishTyping(message.Seq, MsgSent)
+		}
+		if errors.Is(err, ErrSubmissionUncertain) || errors.Is(err, ErrPendingApproval) {
+			return err
+		}
+		return c.Store.Unclaim(message.Seq)
 	}
 	_, err := c.Store.AddMessage(session, text, MsgPending)
 	return err

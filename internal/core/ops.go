@@ -604,6 +604,8 @@ func (c *Core) deliverWhy(b Board, session string, items []Item) (Delivery, stri
 			c.Store.MarkHeld(it.Seq)
 		}
 		return Held, ""
+	case errors.Is(err, ErrSubmissionUncertain):
+		return SubmissionUncertain, err.Error()
 	}
 	why := ""
 	if s.Status == Idle {
