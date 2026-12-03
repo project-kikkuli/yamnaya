@@ -251,14 +251,23 @@ func TestAgentAsksUnderAManagerReachTheManagerAndNeverTheOwner(t *testing.T) {
 	w.loop(t, 2)
 	w.dispatch(t)
 	handed := w.handedTo(m.Session)
-	if len(handed) != 1 {
-		t.Fatalf("manager got %d initial submissions, want one bounded batch", len(handed))
+	count := 0
+	for _, batch := range handed {
+		members := strings.Count(batch, "Yamnaya supervisor action ")
+		if members == 0 || members > 16 {
+			t.Fatalf("manager batch is not bounded: %s", batch)
+		}
+		count += members
 	}
+	if count != 20 {
+		t.Fatalf("manager received %d distinct asks, want all20 without waiting on acknowledgements", count)
+	}
+	submissions := len(handed)
 	w.completeActions(t, m.Session)
 	w.dispatch(t)
 	handed = w.handedTo(m.Session)
-	if len(handed) != 2 {
-		t.Fatalf("remaining asks did not survive first batch: %q", handed)
+	if len(handed) != submissions {
+		t.Fatalf("acknowledging asks replayed their submissions: %q", handed)
 	}
 	combined := strings.Join(handed, "\n")
 	items, err := w.core.Store.Items(ItemFilter{})
@@ -266,8 +275,8 @@ func TestAgentAsksUnderAManagerReachTheManagerAndNeverTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, it := range items {
-		if !strings.Contains(combined, it.Question) || !strings.Contains(combined, it.Key()) {
-			t.Fatalf("ask %s %q is not a line of the manager's wake:\n%s", it.Key(), it.Question, combined)
+		if strings.Count(combined, it.Question) != 1 || !strings.Contains(combined, it.Key()) {
+			t.Fatalf("ask %s %q does not occur exactly once in the manager's wake:\n%s", it.Key(), it.Question, combined)
 		}
 	}
 }

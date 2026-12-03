@@ -103,7 +103,7 @@ func (c *Core) activationReceiptIn(tx *sql.Tx, a Activation, state, result strin
 		return err
 	}
 	var delivered, acknowledged sql.NullString
-	if err = tx.QueryRow(`SELECT delivered_at,acknowledged_at,attempt,batch FROM ym_activations WHERE id=?`, a.ID).Scan(&delivered, &acknowledged, &a.Attempt, &a.Batch); err != nil {
+	if err = tx.QueryRow(`SELECT delivered_at,acknowledged_at,attempt,batch FROM ym_activations WHERE id=?`, a.ID).Scan(&delivered, &acknowledged, &a.Attempt, &a.Batch); err != nil && !(state == "superseded" && errors.Is(err, sql.ErrNoRows)) {
 		return err
 	}
 	return c.activationRelayIn(tx, origin, ActivationMessage{Operation: "receipt", Revision: revision, Origin: activationSelfIn(tx), Action: Activation{ID: a.ID, Attempt: a.Attempt, Batch: a.Batch, DeliveredAt: parseTime(delivered), AcknowledgedAt: parseTime(acknowledged)}, Session: target, State: state, Result: result})
