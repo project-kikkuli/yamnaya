@@ -67,7 +67,7 @@ func TestObservedTimeDistinguishesMissingAndActualWake(t *testing.T) {
 		t.Fatal("invented delivery time")
 	}
 	got := observedTime(now, now.Add(-time.Minute))
-	if !strings.Contains(got, "11:59:00") || !strings.Contains(got, "1m") {
+	if !strings.Contains(got, now.Add(-time.Minute).Local().Format("15:04:05")) || !strings.Contains(got, "1m") {
 		t.Fatalf("timestamp=%s", got)
 	}
 }
