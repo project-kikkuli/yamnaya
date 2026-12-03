@@ -391,3 +391,18 @@ func TestLaunchesInAnotherHostsRepositoryStartOnThatHost(t *testing.T) {
 		})
 	}
 }
+
+func TestHostHeaderNamesContactEvidenceWithoutDeclaringAnOutage(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		board core.RemoteBoard
+		want  string
+	}{
+		{core.RemoteBoard{Err: errors.New("connection timed out")}, "contact failed"},
+		{core.RemoteBoard{At: now.Add(-9 * time.Minute)}, "snapshot 9m old"},
+	} {
+		if got := hostBrief(tc.board, now); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
+}

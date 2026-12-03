@@ -84,7 +84,7 @@ func TestRemoteHostsNeverHoldTheBoardWhenItWaitsForNoOne(t *testing.T) {
 		}
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if b := r.Boards(); b[0].State() == "1 sessions" && strings.HasPrefix(b[1].State(), "unreachable") {
+			if b := r.Boards(); b[0].State() == "1 sessions" && strings.HasPrefix(b[1].State(), "contact failed") {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)

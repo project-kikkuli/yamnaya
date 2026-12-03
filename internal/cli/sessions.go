@@ -73,7 +73,11 @@ func sessionsCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			if asJSON {
 				for _, r := range b.Remotes {
 					if r.Err != nil || r.At.IsZero() {
-						out = append(out, sessionJSON{Remote: r.Host, Host: r.Host, Status: "unreachable", Title: r.State()})
+						state := "checking"
+						if r.Err != nil {
+							state = "contact failed"
+						}
+						out = append(out, sessionJSON{Remote: r.Host, Host: r.Host, Status: state, Title: r.State()})
 					}
 				}
 				return writeJSON(cmd.OutOrStdout(), out)

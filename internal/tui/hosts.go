@@ -130,7 +130,7 @@ func (m Model) whereWidth(sessions []core.Live) int {
 	return w
 }
 
-// hostState is how a host whose rows the board shows stands when that is worth saying: unreachable or not yet read; H says why.
+// hostState describes the latest host observation; H shows the underlying evidence.
 func (m Model) hostState(host string) string {
 	for _, r := range m.board.Remotes {
 		if r.Host == host && (r.Err != nil || r.Stale || r.Late(m.board.At)) {
@@ -140,7 +140,7 @@ func (m Model) hostState(host string) string {
 	return ""
 }
 
-// hostBrief is how a host stands in a word or two: ok, checking, slow, behind or no answer, with how long.
+// hostBrief describes the latest contact or snapshot and its age.
 func hostBrief(r core.RemoteBoard, now time.Time) string {
 	switch {
 	case r.Err != nil && !r.FailingSince.IsZero():
@@ -148,13 +148,13 @@ func hostBrief(r core.RemoteBoard, now time.Time) string {
 	case r.Err != nil && !r.At.IsZero():
 		return "no answer " + core.Span(now.Sub(r.At))
 	case r.Err != nil:
-		return "unreachable"
+		return "contact failed"
 	case r.At.IsZero(), r.Stale:
 		return "checking"
 	case r.Slow:
 		return "slow " + core.Span(now.Sub(r.At))
 	case r.Late(now):
-		return "behind " + core.Span(now.Sub(r.At))
+		return "snapshot " + core.Span(now.Sub(r.At)) + " old"
 	}
 	return "ok"
 }
