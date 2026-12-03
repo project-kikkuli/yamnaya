@@ -13,19 +13,23 @@ func Identity(p Profile) string {
 		return ""
 	}
 	if p.Harness == "claude" {
-		path := filepath.Join(p.Root, ".claude.json")
-		if p.ID == "default" && !p.Explicit {
-			home, _ := os.UserHomeDir()
-			path = filepath.Join(home, ".claude.json")
-		}
-		if _, err := os.Stat(filepath.Join(p.Root, ".config.json")); err == nil {
-			path = filepath.Join(p.Root, ".config.json")
-		}
-		account, _ := readDecoded(path, claudeAccount)
+		account, _ := readDecoded(claudeConfigPath(p), claudeAccount)
 		return account
 	}
 	account, _ := readDecoded(filepath.Join(p.Root, "auth.json"), codexAccount)
 	return account
+}
+
+// claudeConfigPath is the config file Claude Code keeps a profile's oauthAccount in.
+func claudeConfigPath(p Profile) string {
+	if _, err := os.Stat(filepath.Join(p.Root, ".config.json")); err == nil {
+		return filepath.Join(p.Root, ".config.json")
+	}
+	if p.ID == "default" && !p.Explicit {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, ".claude.json")
+	}
+	return filepath.Join(p.Root, ".claude.json")
 }
 
 func claudeAccount(b []byte) (string, error) {

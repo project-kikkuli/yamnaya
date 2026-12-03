@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +40,18 @@ func codexLogin(t *testing.T, root, user, email, refresh string, exp time.Time) 
 	}
 }
 
+func noKeychain(t *testing.T) {
+	old := keychain
+	keychain = ""
+	t.Cleanup(func() { keychain = old })
+}
+
+func claudeLogin(t *testing.T, root, configPath, user, refresh string, expires time.Time) {
+	t.Helper()
+	write(t, filepath.Join(root, ".credentials.json"), fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"at-%s","refreshToken":%q,"expiresAt":%d,"scopes":["user:inference","user:profile"],"subscriptionType":"max"},"mcpOAuth":{"box":"mcp-secret"}}`, user, refresh, expires.UnixMilli()))
+	write(t, configPath, fmt.Sprintf(`{"oauthAccount":{"accountUuid":"%s","organizationUuid":"org-%s","emailAddress":"%s@example.com"},"numStartups":3}`, user, user, user))
+}
+
 func write(t *testing.T, path, text string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -51,7 +64,13 @@ func write(t *testing.T, path, text string) {
 
 func TestPoolReachesAnotherHostWithoutRefreshTokensAndFollowsRemovals(t *testing.T) {
 	src := isolated(t)
+	noKeychain(t)
 	home := t.TempDir()
+	claudeWork := filepath.Join(t.TempDir(), "claude-work")
+	claudeLogin(t, claudeWork, filepath.Join(claudeWork, ".claude.json"), "cw", "rt-claude-secret", time.Now().Add(7*time.Hour))
+	if err := Add(src, Profile{Harness: "claude", ID: "claude-work", Root: claudeWork}); err != nil {
+		t.Fatal(err)
+	}
 	codexLogin(t, os.Getenv("CODEX_HOME"), "u1", "Me@Example.com", "rt-default-secret", time.Now().Add(240*time.Hour))
 	work := filepath.Join(t.TempDir(), "work")
 	codexLogin(t, work, "u2", "work@example.com", "rt-work-secret", time.Now().Add(240*time.Hour))
@@ -67,7 +86,7 @@ func TestPoolReachesAnotherHostWithoutRefreshTokensAndFollowsRemovals(t *testing
 	}
 	raw, _ := json.Marshal(b)
 	if strings.Contains(string(raw), "secret") {
-		t.Fatal("bundle carries a refresh token")
+		t.Fatal("bundle carries a refresh token or an MCP login")
 	}
 	again, _ := BuildBundle(src, home)
 	if again.Digest != b.Digest {
@@ -101,6 +120,13 @@ func TestPoolReachesAnotherHostWithoutRefreshTokensAndFollowsRemovals(t *testing
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("pushed auth.json mode %v %v", info, err)
 	}
+	claude, err := Find(got, "claude", "claude-work")
+	if err != nil || claude.Account != "claude/cw/org-cw" || !claude.Pushed {
+		t.Fatalf("pushed claude login %+v %v", claude, err)
+	}
+	if info, err := os.Stat(filepath.Join(claude.Root, ".credentials.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("pushed .credentials.json %v %v", info, err)
+	}
 	if kept, _ := Find(got, "codex", "work"); kept.Root != canonical(own) || kept.Pushed {
 		t.Fatalf("the host's own work login was replaced: %+v", kept)
 	}
@@ -132,6 +158,9 @@ func TestPoolReachesAnotherHostWithoutRefreshTokensAndFollowsRemovals(t *testing
 	}
 	if _, err := Find(got, "codex", "work"); err != nil {
 		t.Fatal("the host's own login went with the removal")
+	}
+	if _, err := Find(got, "claude", "claude-work"); err != nil {
+		t.Fatal("a login still in the pool went with the removal")
 	}
 }
 
@@ -176,33 +205,63 @@ func TestRefreshCodexRotatesOnlyLoginsNearExpiry(t *testing.T) {
 	}
 }
 
-func TestPooledClaudeLoginsAreOfferedButNeverSaved(t *testing.T) {
+func TestRefreshClaudeWritesTheCLIStoreAndYieldsToTheCLIsLock(t *testing.T) {
 	dir := isolated(t)
-	home, _ := os.UserHomeDir()
-	write(t, filepath.Join(home, pooledClaudeDir, "alice-example-com", ".credentials.json"), "{}")
-	write(t, filepath.Join(home, pooledClaudeDir, "delisted", "settings.json"), "{}")
-	if err := Add(dir, Profile{Harness: "claude", ID: "mine", Root: filepath.Join(t.TempDir(), "mine")}); err != nil {
+	noKeychain(t)
+	var asked []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		asked = append(asked, body)
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "at-new", "refresh_token": "rt-rotated", "expires_in": 28800, "scope": "user:inference user:profile"})
+	}))
+	defer srv.Close()
+	old := ClaudeTokenURL
+	ClaudeTokenURL = srv.URL
+	defer func() { ClaudeTokenURL = old }()
+	now := time.Now()
+	near := filepath.Join(t.TempDir(), "near")
+	claudeLogin(t, near, filepath.Join(near, ".claude.json"), "n", "rt-near", now.Add(time.Hour))
+	far := filepath.Join(t.TempDir(), "far")
+	claudeLogin(t, far, filepath.Join(far, ".claude.json"), "f", "rt-far", now.Add(7*time.Hour))
+	for id, root := range map[string]string{"near": near, "far": far} {
+		if err := Add(dir, Profile{Harness: "claude", ID: id, Root: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(near, ".oauth_refresh.lock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ps, err := Load(dir)
-	if err != nil {
+	if ids, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client()); err != nil || len(ids) != 0 || len(asked) != 0 {
+		t.Fatalf("refreshed %v under the CLI's lock: %v", ids, err)
+	}
+	if err := os.Remove(filepath.Join(near, ".oauth_refresh.lock")); err != nil {
 		t.Fatal(err)
 	}
-	p, err := Find(ps, "claude", "alice-example-com")
-	if err != nil || p.Root != canonical(filepath.Join(home, pooledClaudeDir, "alice-example-com")) || p.Environment(nil)[0] != "CLAUDE_CONFIG_DIR="+p.Root {
-		t.Fatalf("pooled login %+v %v", p, err)
+	ids, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client())
+	if err != nil || len(ids) != 1 || ids[0] != "near" {
+		t.Fatalf("refreshed %v %v", ids, err)
 	}
-	if _, err := Find(ps, "claude", "delisted"); err == nil {
-		t.Fatal("a pooled root without a login is offered")
+	if len(asked) != 1 || asked[0]["refresh_token"] != "rt-near" || asked[0]["grant_type"] != "refresh_token" || asked[0]["client_id"] == "" || asked[0]["scope"] != "user:inference user:profile" {
+		t.Fatalf("token request %v", asked)
 	}
-	if err := Remove(dir, "claude", "mine"); err != nil {
-		t.Fatal(err)
+	var stored struct {
+		OAuth struct {
+			Access    string `json:"accessToken"`
+			Refresh   string `json:"refreshToken"`
+			ExpiresAt int64  `json:"expiresAt"`
+			Plan      string `json:"subscriptionType"`
+		} `json:"claudeAiOauth"`
+		MCP map[string]string `json:"mcpOAuth"`
 	}
-	if err := os.RemoveAll(filepath.Join(home, pooledClaudeDir)); err != nil {
-		t.Fatal(err)
+	b, _ := os.ReadFile(filepath.Join(near, ".credentials.json"))
+	if err := json.Unmarshal(b, &stored); err != nil || stored.OAuth.Access != "at-new" || stored.OAuth.Refresh != "rt-rotated" || stored.OAuth.Plan != "max" || stored.MCP["box"] != "mcp-secret" ||
+		(time.UnixMilli(stored.OAuth.ExpiresAt).Sub(now)-8*time.Hour).Abs() > time.Second {
+		t.Fatalf("rewritten login %+v %v", stored, err)
 	}
-	ps, _ = Load(dir)
-	if _, err := Find(ps, "claude", "alice-example-com"); err == nil {
-		t.Fatal("a pooled login was saved as the host's own")
+	for _, lock := range []string{filepath.Join(near, ".oauth_refresh.lock"), near + ".lock"} {
+		if _, err := os.Stat(lock); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", lock, err)
+		}
 	}
 }

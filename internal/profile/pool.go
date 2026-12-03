@@ -16,51 +16,26 @@ import (
 	"strings"
 )
 
-// pooledClaudeDir holds one Claude config root per account that the workstation service keeps logged in and refreshed.
-const pooledClaudeDir = ".claude-users"
-
-// Bundle is what the owner's host sends every other host: its Codex logins without refresh tokens, and its rules files.
+// Bundle is what the owner's host sends every other host: its Claude and Codex logins without refresh tokens, and its rules files.
 type Bundle struct {
-	Codex  []PooledLogin `json:"codex"`
+	Logins []PooledLogin `json:"logins"`
 	Rules  []RulesFile   `json:"rules"`
 	Digest string        `json:"digest"`
 }
 
+// PooledLogin is one login as its harness stores it on disk; Account is a Claude login's oauthAccount, which names it.
 type PooledLogin struct {
-	ID    string          `json:"id"`
-	Label string          `json:"label"`
-	Auth  json.RawMessage `json:"auth"`
+	Harness string          `json:"harness"`
+	ID      string          `json:"id"`
+	Label   string          `json:"label"`
+	Auth    json.RawMessage `json:"auth"`
+	Account json.RawMessage `json:"account,omitempty"`
 }
 
 // RulesFile is a file under the home directory, by its path relative to home.
 type RulesFile struct {
 	Path    string `json:"path"`
 	Content []byte `json:"content"`
-}
-
-func pooledClaude(known []Profile) []Profile {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	entries, _ := os.ReadDir(filepath.Join(home, pooledClaudeDir))
-	var out []Profile
-	for _, e := range entries {
-		root := filepath.Join(home, pooledClaudeDir, e.Name())
-		if !e.IsDir() || !validID.MatchString(e.Name()) || e.Name() == "default" {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(root, ".credentials.json")); err != nil {
-			continue
-		}
-		taken := slices.ContainsFunc(known, func(p Profile) bool {
-			return p.Harness == "claude" && (p.ID == e.Name() || canonical(p.Root) == canonical(root))
-		})
-		if !taken {
-			out = append(out, Profile{Harness: "claude", ID: e.Name(), Label: e.Name(), Root: canonical(root), Explicit: true, Pooled: true})
-		}
-	}
-	return out
 }
 
 // RulesList is the configured rules files, one per line in ~/.config/yamnaya/rules, else each harness's user rules entry point.
@@ -122,34 +97,69 @@ func rulesFiles(home string, list []string) ([]RulesFile, error) {
 	return out, nil
 }
 
-// codexPool is this host's own Codex logins that a pool carries, each under the id every host knows it by.
-func codexPool(ps []Profile) []PooledLogin {
+// loginPool is this host's own logins that a pool carries, each under the id every host knows it by.
+func loginPool(ps []Profile) []PooledLogin {
 	var out []PooledLogin
 	accounts := map[string]bool{}
 	for _, p := range ps {
-		if p.Harness != "codex" || p.Pushed {
+		if p.Pushed {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(p.Root, "auth.json"))
-		if err != nil {
-			continue
+		var l PooledLogin
+		var account, email string
+		ok := false
+		if p.Harness == "codex" {
+			b, err := os.ReadFile(filepath.Join(p.Root, "auth.json"))
+			if err == nil {
+				l.Auth, account, email, ok = stripRefresh(b)
+			}
+		} else {
+			l.Auth, l.Account, account, email, ok = stripClaude(p)
 		}
-		stripped, account, email, ok := stripRefresh(b)
 		if !ok || accounts[account] {
 			continue
 		}
 		accounts[account] = true
-		id, label := p.ID, p.Label
-		if id == "default" {
-			id = slug(email)
-			label = email
+		l.Harness, l.ID, l.Label = p.Harness, p.ID, p.Label
+		if l.ID == "default" {
+			l.ID, l.Label = slug(email), email
 		}
-		if id == "" {
-			continue
+		if l.ID != "" {
+			out = append(out, l)
 		}
-		out = append(out, PooledLogin{ID: id, Label: label, Auth: stripped})
 	}
 	return out
+}
+
+// stripClaude is a Claude login with its refresh token blanked and its MCP logins left out, with the oauthAccount that names it.
+func stripClaude(p Profile) (json.RawMessage, json.RawMessage, string, string, bool) {
+	b, _, err := storeOf(p).read()
+	if err != nil || b == nil {
+		return nil, nil, "", "", false
+	}
+	_, oauth, ok := claudeOAuth(b)
+	if !ok || len(oauth["accessToken"]) == 0 {
+		return nil, nil, "", "", false
+	}
+	var config struct {
+		Account json.RawMessage `json:"oauthAccount"`
+	}
+	raw, err := os.ReadFile(claudeConfigPath(p))
+	if err != nil || json.Unmarshal(raw, &config) != nil || len(config.Account) == 0 {
+		return nil, nil, "", "", false
+	}
+	account, _ := claudeAccount(raw)
+	var who struct {
+		Email string `json:"emailAddress"`
+	}
+	json.Unmarshal(config.Account, &who)
+	if account == "" {
+		return nil, nil, "", "", false
+	}
+	oauth["refreshToken"] = json.RawMessage(`""`)
+	inner, _ := json.Marshal(oauth)
+	out, err := json.Marshal(map[string]json.RawMessage{"claudeAiOauth": inner})
+	return out, config.Account, account, who.Email, err == nil
 }
 
 // stripRefresh is a ChatGPT login with its refresh token blanked, which Codex reads as logged in but can never rotate.
@@ -202,9 +212,9 @@ func BuildBundle(dir, home string) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
-	b := Bundle{Codex: codexPool(ps), Rules: rules}
-	if b.Codex == nil {
-		b.Codex = []PooledLogin{}
+	b := Bundle{Logins: loginPool(ps), Rules: rules}
+	if b.Logins == nil {
+		b.Logins = []PooledLogin{}
 	}
 	if b.Rules == nil {
 		b.Rules = []RulesFile{}
@@ -226,11 +236,11 @@ func PoolDigest(dir string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// Apply makes this host's pushed Codex logins and rules files those of b, then records b's digest.
+// Apply makes this host's pushed logins and rules files those of b, then records b's digest.
 func Apply(dir, home string, b Bundle) error {
-	for _, l := range b.Codex {
-		if !validID.MatchString(l.ID) || l.ID == "default" {
-			return fmt.Errorf("pooled login id %q is not a profile id", l.ID)
+	for _, l := range b.Logins {
+		if (l.Harness != "claude" && l.Harness != "codex") || !validID.MatchString(l.ID) || l.ID == "default" {
+			return fmt.Errorf("pooled login %s/%s is not a profile", l.Harness, l.ID)
 		}
 	}
 	for _, f := range b.Rules {
@@ -238,46 +248,49 @@ func Apply(dir, home string, b Bundle) error {
 			return fmt.Errorf("rules file %q is not under home", f.Path)
 		}
 	}
+	key := func(harness, id string) string { return harness + "/" + id }
 	err := locked(dir, func(ps []Profile) ([]Profile, error) {
 		sent := map[string]PooledLogin{}
-		for _, l := range b.Codex {
-			sent[l.ID] = l
+		for _, l := range b.Logins {
+			sent[key(l.Harness, l.ID)] = l
 		}
 		saved := []Profile{}
 		for _, q := range ps {
-			if q.ID == "default" || q.Pooled {
+			if q.ID == "default" {
 				continue
 			}
-			if q.Harness == "codex" && q.Pushed {
-				if _, ok := sent[q.ID]; !ok {
-					if err := os.Remove(filepath.Join(q.Root, "auth.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-						return nil, err
-					}
-					continue
+			l, ok := sent[key(q.Harness, q.ID)]
+			switch {
+			case q.Pushed && !ok:
+				if err := os.Remove(filepath.Join(q.Root, loginFile(q.Harness))); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return nil, err
 				}
-			}
-			if l, ok := sent[q.ID]; ok && q.Harness == "codex" {
-				if !q.Pushed {
-					delete(sent, q.ID)
-				} else {
-					q.Label = l.Label
-				}
+				continue
+			case ok && !q.Pushed:
+				delete(sent, key(q.Harness, q.ID))
+			case ok:
+				q.Label = l.Label
 			}
 			saved = append(saved, q)
 		}
-		for _, l := range b.Codex {
-			if _, ok := sent[l.ID]; !ok {
+		for _, l := range b.Logins {
+			if _, ok := sent[key(l.Harness, l.ID)]; !ok {
 				continue
 			}
-			root := filepath.Join(dir, "profiles", "codex", l.ID)
+			root := filepath.Join(dir, "profiles", l.Harness, l.ID)
 			if err := os.MkdirAll(root, 0o700); err != nil {
 				return nil, err
 			}
-			if err := Write(filepath.Join(root, "auth.json"), l.Auth); err != nil {
+			if err := Write(filepath.Join(root, loginFile(l.Harness)), l.Auth); err != nil {
 				return nil, err
 			}
-			if !slices.ContainsFunc(saved, func(q Profile) bool { return q.Harness == "codex" && q.ID == l.ID }) {
-				saved = append(saved, Profile{Harness: "codex", ID: l.ID, Label: l.Label, Root: canonical(root), Explicit: true, Pushed: true})
+			if l.Harness == "claude" {
+				if err := keepAccount(filepath.Join(root, ".claude.json"), l.Account); err != nil {
+					return nil, err
+				}
+			}
+			if !slices.ContainsFunc(saved, func(q Profile) bool { return q.Harness == l.Harness && q.ID == l.ID }) {
+				saved = append(saved, Profile{Harness: l.Harness, ID: l.ID, Label: l.Label, Root: canonical(root), Explicit: true, Pushed: true})
 			}
 		}
 		return saved, nil
@@ -294,4 +307,30 @@ func Apply(dir, home string, b Bundle) error {
 		}
 	}
 	return Write(digestPath(dir), []byte(b.Digest+"\n"))
+}
+
+func loginFile(harness string) string {
+	if harness == "claude" {
+		return ".credentials.json"
+	}
+	return "auth.json"
+}
+
+// keepAccount sets the oauthAccount Claude Code names its login by, keeping the rest of the config it writes there.
+func keepAccount(path string, account json.RawMessage) error {
+	doc := map[string]json.RawMessage{}
+	if b, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if bytes.Equal(doc["oauthAccount"], account) {
+		return nil
+	}
+	doc["oauthAccount"] = account
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return Write(path, b)
 }

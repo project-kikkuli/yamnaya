@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -22,10 +23,13 @@ const (
 	// codexRefreshWithin is how much access-token life a Codex login keeps before the owner's host refreshes it, which is how long
 	// the other hosts keep working while the owner's host is off.
 	codexRefreshWithin = 72 * time.Hour
-	codexRefreshEvery  = 10 * time.Minute
+	// claudeRefreshWithin is the same for a Claude login, whose access token lasts about 8 hours.
+	claudeRefreshWithin = 6 * time.Hour
+	poolRefreshEvery    = 10 * time.Minute
+	poolReadEvery       = 30 * time.Second
 )
 
-// poolPush keeps every host this one carries on its account pool: it refreshes the Codex logins here, and sends the pool over its
+// poolPush keeps every host this one carries on its account pool: it refreshes the logins here, and sends the pool over its
 // own ssh call to each host whose relay reply names another pool.
 type poolPush struct {
 	mu        sync.Mutex
@@ -34,6 +38,8 @@ type poolPush struct {
 	pushed    map[string]string
 	pushedAt  map[string]time.Time
 	refreshed time.Time
+	bundle    profile.Bundle
+	built     time.Time
 	wg        sync.WaitGroup
 	push      func(host string, b profile.Bundle) error
 	refresh   func(dir string, now time.Time) ([]string, error)
@@ -41,10 +47,24 @@ type poolPush struct {
 }
 
 var pools = &poolPush{seen: map[string]string{}, running: map[string]bool{}, pushed: map[string]string{}, pushedAt: map[string]time.Time{},
-	push: sendPool, refresh: refreshCodex, again: 10 * time.Minute}
+	push: sendPool, refresh: refreshPool, again: 10 * time.Minute}
 
-func refreshCodex(dir string, now time.Time) ([]string, error) {
-	return profile.RefreshCodex(dir, codexRefreshWithin, now, &http.Client{Timeout: time.Minute})
+func refreshPool(dir string, now time.Time) ([]string, error) {
+	return refreshLogins(dir, codexRefreshWithin, claudeRefreshWithin, now)
+}
+
+func refreshLogins(dir string, codexWithin, claudeWithin time.Duration, now time.Time) ([]string, error) {
+	client := &http.Client{Timeout: time.Minute}
+	codex, codexErr := profile.RefreshCodex(dir, codexWithin, now, client)
+	claude, claudeErr := profile.RefreshClaude(dir, claudeWithin, now, client)
+	var out []string
+	for _, id := range codex {
+		out = append(out, "codex/"+id)
+	}
+	for _, id := range claude {
+		out = append(out, "claude/"+id)
+	}
+	return out, errors.Join(codexErr, claudeErr)
 }
 
 func (p *poolPush) saw(host, digest string) {
@@ -62,7 +82,7 @@ func (p *poolPush) check(c *core.Core, hosts []string) error {
 	}
 	now := time.Now()
 	p.mu.Lock()
-	due := now.Sub(p.refreshed) >= codexRefreshEvery
+	due := now.Sub(p.refreshed) >= poolRefreshEvery
 	if due {
 		p.refreshed = now
 	}
@@ -72,14 +92,10 @@ func (p *poolPush) check(c *core.Core, hosts []string) error {
 		var ids []string
 		ids, refreshErr = p.refresh(c.StateDir, now)
 		if len(ids) > 0 && c.Log != nil {
-			c.Log(fmt.Sprintf("ym: refreshed codex logins %v", ids))
+			c.Log(fmt.Sprintf("ym: refreshed logins %v", ids))
 		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	b, err := profile.BuildBundle(c.StateDir, home)
+	b, err := p.current(c.StateDir, now, due)
 	if err != nil {
 		return err
 	}
@@ -115,10 +131,29 @@ func (p *poolPush) check(c *core.Core, hosts []string) error {
 				c.Log(fmt.Sprintf("ym: account pool push to %s failed: %v", h, err))
 				return
 			}
-			c.Log(fmt.Sprintf("ym: pushed account pool %.12s to %s: %d codex logins, %d rules files", b.Digest, h, len(b.Codex), len(b.Rules)))
+			c.Log(fmt.Sprintf("ym: pushed account pool %.12s to %s: %d logins, %d rules files", b.Digest, h, len(b.Logins), len(b.Rules)))
 		}()
 	}
 	return refreshErr
+}
+
+// current is this host's pool, read again at most every poolReadEvery or after a refresh, as reading a keychain login runs a process.
+func (p *poolPush) current(dir string, now time.Time, refreshed bool) (profile.Bundle, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !refreshed && p.bundle.Digest != "" && now.Sub(p.built) < poolReadEvery {
+		return p.bundle, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return profile.Bundle{}, err
+	}
+	b, err := profile.BuildBundle(dir, home)
+	if err != nil {
+		return profile.Bundle{}, err
+	}
+	p.bundle, p.built = b, now
+	return b, nil
 }
 
 // sendPool hands host the pool on stdin of its own ssh call, never inside a relay, whose contents other hosts carry on.
@@ -189,15 +224,16 @@ func poolCmds(with func(runFunc) func(*cobra.Command, []string) error) []*cobra.
 				return err
 			}
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "took account pool %.12s: %d codex logins, %d rules files\n", b.Digest, len(b.Codex), len(b.Rules))
+		fmt.Fprintf(cmd.OutOrStdout(), "took account pool %.12s: %d logins, %d rules files\n", b.Digest, len(b.Logins), len(b.Rules))
 		return nil
 	})}
-	var within time.Duration
-	refresh := &cobra.Command{Use: "refresh", Short: "Refresh this host's Codex logins whose access token ends within --within", Args: cobra.NoArgs, Hidden: true, RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
-		ids, err := profile.RefreshCodex(e.core.StateDir, within, time.Now(), &http.Client{Timeout: time.Minute})
+	var codexWithin, claudeWithin time.Duration
+	refresh := &cobra.Command{Use: "refresh", Short: "Refresh this host's logins whose access token ends within the given time", Args: cobra.NoArgs, Hidden: true, RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+		ids, err := refreshLogins(e.core.StateDir, codexWithin, claudeWithin, time.Now())
 		fmt.Fprintf(cmd.OutOrStdout(), "refreshed %v\n", ids)
 		return err
 	})}
-	refresh.Flags().DurationVar(&within, "within", codexRefreshWithin, "refresh logins whose access token ends within this long")
+	refresh.Flags().DurationVar(&codexWithin, "codex-within", codexRefreshWithin, "refresh Codex logins whose access token ends within this long")
+	refresh.Flags().DurationVar(&claudeWithin, "claude-within", claudeRefreshWithin, "refresh Claude logins whose access token ends within this long")
 	return []*cobra.Command{accept, refresh}
 }
