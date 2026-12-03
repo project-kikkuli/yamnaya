@@ -373,7 +373,7 @@ func TestASendSweepsReceiptSocketsLeftByEndedYmProcesses(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			srv := serveInbox(t, "close")
+			srv := serveInbox(t, "delivered")
 			left := filepath.Join(filepath.Dir(srv.sock), c.sock)
 			must(t, os.WriteFile(left, nil, 0o600))
 			writeState(t, dir, 7, map[string]any{"pid": 7, "sessionId": oldID, "peerProtocol": 1, "messagingSocketPath": srv.sock})

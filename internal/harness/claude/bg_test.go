@@ -25,7 +25,7 @@ func TestABackgroundJobIsTheLiveSessionItsPaneContinuedIn(t *testing.T) {
 	for _, status := range []string{"busy", "idle"} {
 		t.Run(status, func(t *testing.T) {
 			dir := t.TempDir()
-			srv := serveInbox(t, "close")
+			srv := serveInbox(t, "delivered")
 			writeTranscript(t, dir, oldID, userLine, doneLine, continued(newID))
 			writeTranscript(t, dir, newID, `{"type":"permission-mode","permissionMode":"bypassPermissions"}`, userLine)
 			writeState(t, dir, 7, map[string]any{"pid": 7, "sessionId": oldID, "cwd": "/w", "kind": "interactive", "status": "idle", "statusUpdatedAt": 1})
