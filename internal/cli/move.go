@@ -302,7 +302,13 @@ func (l launcher) arrive(dir string) (string, error) {
 		return "", err
 	}
 	msg, err := l.revive(rec)
-	if err != nil {
+	if errors.Is(err, core.ErrLaunchDeferred) {
+		rec.Landed, rec.Revive = time.Time{}, true
+		if err := l.records.Save(rec); err != nil {
+			return "", err
+		}
+		msg = fmt.Sprintf("arrived as %s; ym serve resumes it once this host has room (%v)", rec.Key, err)
+	} else if err != nil {
 		return "", err
 	}
 	os.RemoveAll(dir)
