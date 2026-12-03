@@ -289,8 +289,7 @@ func (m Model) nodeLines(i int, n core.Node, depth int) string {
 	}
 	var meta []string
 	if n.Goal != nil {
-		meta = append(meta, "activity "+observedTime(m.board.At, n.Goal.LastMovedAt))
-		meta = append(meta, "wake delivered "+observedTime(m.board.At, n.WakeDeliveredAt), "acknowledged "+observedTime(m.board.At, n.WakeAcknowledgedAt))
+		meta = append(meta, "moved "+age(m.board.At, n.Goal.LastMovedAt))
 		if n.Goal.State == core.GoalDone && n.Goal.Summary != "" {
 			meta = append(meta, "done: "+n.Goal.Summary)
 		}

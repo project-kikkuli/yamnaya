@@ -53,7 +53,7 @@ func TestWebBulkKillRequiresReviewedOneUseConfirmation(t *testing.T) {
 		t.Fatalf("missing CSRF token=%d", code)
 	}
 	code, body := post("/kill/review", url.Values{"token": {token}, "selection": {"node:" + m.ID}})
-	if code != 200 || !strings.Contains(body, "ship importer") {
+	if code != 200 || !strings.Contains(body, m.Label()) || !strings.Contains(body, "["+m.ID+"]") {
 		t.Fatalf("review=%d %s", code, body)
 	}
 	before, _ := store.Goal(g.ID)

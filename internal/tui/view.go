@@ -296,9 +296,6 @@ func machineLines(mc core.Machine, now time.Time, width int) string {
 
 func (m Model) footer() []string {
 	var lines []string
-	if m.mode == modeList || m.mode == modeChief || m.mode == modeGoal {
-		lines = append(lines, pal.dim.Render(" "+m.selectionHint()))
-	}
 	if m.mode == modeConfirm {
 		lines = append(lines, " "+pal.bold.Render(m.ask)+" y/n · ↑↓ scroll")
 		return lines
@@ -381,7 +378,16 @@ func (m Model) footer() []string {
 	if m.filter != "" {
 		lines = append(lines, pal.dim.Render(" filter: "+m.filter+"   esc clears"))
 	}
-	for _, l := range wrapHints(" ", m.hints(), m.width) {
+	hints := m.hints()
+	if count := len(m.picked) + len(m.killPicked); count > 0 {
+		selected := fmt.Sprintf("K review %d selected", count)
+		if strings.Contains(hints, "K kill") {
+			hints = strings.Replace(hints, "K kill", selected, 1)
+		} else {
+			hints = joinHints(selected, hints)
+		}
+	}
+	for _, l := range wrapHints(" ", hints, m.width) {
 		lines = append(lines, pal.dim.Render(l))
 	}
 	return lines
@@ -1352,7 +1358,7 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
    r            reply: answer an item (an idle agent in tmux gets it typed in, others on their next turn);
                 on a goal or chief, send it your message (every selected one); on a session, send it a follow-up
    g            go ahead: answer a go item with "PLEASE GO IMPLEMENT THIS"
-   K            kill, after one y/n naming what dies (sessions, worktrees, unpushed commits, uncommitted
+   K            kill selected rows, or the current row, after one y/n naming what dies (sessions, worktrees, unpushed commits, uncommitted
                 files): on a session or mission, end its agent, close its tmux pane, remove the worktree ym
                 made and drop the row; on a goal, the same for its manager, every agent under it and its
                 verifier, the goal showing killed for a day; on a chief, retire it alone, its reports
@@ -1392,7 +1398,7 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
                 the worktree is named from it
    n N + c n    tab switches claude and codex, shift-tab steps through every account, and each starts
                 on the harness and host the last one used; ctrl+t picks this one or a remembered host
-   space        select a goal or chief row; r, s and c then act on every selected one
+   space        select goal, chief or session rows for K; r, s and c act on selected goals and chiefs
    s            send: like r on a goal, chief or session; tab widens a chief's message to its whole subtree
    !            broadcast: send one message to every live agent under the cursor's level: a goal, a chief
                 and everything below it, a session, a mission, a repository, the view you drilled into;
