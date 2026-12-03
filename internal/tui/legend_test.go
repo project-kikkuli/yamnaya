@@ -63,7 +63,7 @@ func TestHelpFitsEveryWidthAndKeepsEveryKey(t *testing.T) {
 				t.Errorf("width %d line %d is %d wide: %q", w, i, ansi.StringWidth(l), l)
 			}
 		}
-		for _, want := range []string{"kill, after one y/n", "page down or up in an agent's page or a text page", "top or bottom of the list", "NO_COLOR turns color off", "Eruption (", "A verifying goal"} {
+		for _, want := range []string{"kill selected rows, or the current row, after one y/n", "page down or up in an agent's page or a text page", "top or bottom of the list", "NO_COLOR turns color off", "Eruption (", "A verifying goal"} {
 			if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
 				t.Errorf("width %d lost %q", w, want)
 			}

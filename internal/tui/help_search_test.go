@@ -28,15 +28,15 @@ func TestHelpSearchFilters(t *testing.T) {
 		width       int
 		has, lacks  []string
 	}{
-		{"key", "K", 120, []string{"kill, after one y/n", "Act on the selected row"}, []string{"this page", "hide or show the scene"}},
+		{"key", "K", 120, []string{"kill selected rows, or the current row, after one y/n", "Act on the selected row"}, []string{"this page", "hide or show the scene"}},
 		{"revive word", "revive", 120, []string{"enter revives one with its worktree", "an exited launch: revive it"}, []string{"Percentages", "hide or show the scene"}},
-		{"case insensitive", "THEME", 120, []string{"switch the theme of that scene"}, []string{"kill, after one y/n"}},
+		{"case insensitive", "THEME", 120, []string{"switch the theme of that scene"}, []string{"kill selected rows, or the current row, after one y/n"}},
 		{"merge", "merge", 120, []string{"merge a mission into another", "Act on the selected row", "More", "Percentages"}, []string{"back or quit", "hide or show the scene"}},
 		{"percent section", "gates", 120, []string{"Percentages", "The 6 gates weigh equally"}, []string{"Move"}},
-		{"legend meaning", "waiting", 120, []string{"an agent stopped and waiting on you", "Theme: "}, []string{"kill, after one y/n"}},
+		{"legend meaning", "waiting", 120, []string{"an agent stopped and waiting on you", "Theme: "}, []string{"kill selected rows, or the current row, after one y/n"}},
 		{"no match", "zzzqq", 120, []string{"no help matches 'zzzqq'"}, []string{"Move", "Percentages"}},
-		{"wrapped entry by its tail", "worktree ym made", 80, []string{"K", "kill, after one y/n", "drop the row", "Teardown runs in the background"}, []string{"Percentages"}},
-		{"wrapped entry shown whole", "needs ym running inside tmux", 80, []string{"open the selected row's session in a new tmux pane", "needs ym running inside tmux"}, []string{"kill, after one y/n"}},
+		{"wrapped entry by its tail", "worktree ym made", 80, []string{"K", "kill selected rows, or the current row, after one y/n", "drop the row", "Teardown runs in the background"}, []string{"Percentages"}},
+		{"wrapped entry shown whole", "needs ym running inside tmux", 80, []string{"open the selected row's session in a new tmux pane", "needs ym running inside tmux"}, []string{"kill selected rows, or the current row, after one y/n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := searchHelp(t, c.width, c.query)
