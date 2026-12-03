@@ -89,6 +89,9 @@ func moveAndCheck(t *testing.T, cloned bool) {
 	}
 
 	moved := filepath.Join(there, "dev", "repo-wt-task")
+	if out, err := exec.Command("git", "-C", filepath.Join(there, "dev", "repo"), "worktree", "list").Output(); err != nil || !strings.Contains(string(out), moved) {
+		t.Errorf("%s is no worktree of a clone at the same place under home: %s %v", moved, out, err)
+	}
 	if got := readFile(t, filepath.Join(moved, "notes.txt")); got != "half done" {
 		t.Errorf("uncommitted file holds %q", got)
 	}

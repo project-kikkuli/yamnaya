@@ -32,6 +32,8 @@ import (
 type moving struct {
 	Record launch.Record `json:"record"`
 	Home   string        `json:"home"`
+	// Origin is the repository's origin, which the other host clones when it has no clone of its own.
+	Origin string `json:"origin,omitempty"`
 }
 
 const (
@@ -154,7 +156,12 @@ func packMove(rec launch.Record) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	meta, err := json.Marshal(moving{Record: rec, Home: home})
+	origin := ""
+	if rec.Worktree.GitDir != "" {
+		out, _ := exec.Command("git", "--git-dir="+rec.Worktree.GitDir, "remote", "get-url", "origin").Output()
+		origin = strings.TrimSpace(string(out))
+	}
+	meta, err := json.Marshal(moving{Record: rec, Home: home, Origin: origin})
 	if err != nil {
 		return nil, err
 	}
@@ -294,6 +301,11 @@ func (l launcher) arrive(dir string) (string, error) {
 	if _, err := os.Stat(rec.Worktree.GitDir); err == nil && rec.Worktree.GitDir != "" {
 		// The bundle holds only what no remote did, so the clone needs what the remote holds now.
 		exec.Command("git", "--git-dir="+rec.Worktree.GitDir, "fetch", "--quiet", "origin").Run()
+	} else if rec.Worktree.GitDir != "" && m.Origin != "" {
+		// A clone of its own keeps the worktree a worktree, which ym kill removes alone.
+		if out, err := exec.Command("git", "clone", "--quiet", m.Origin, filepath.Dir(rec.Worktree.GitDir)).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("clone %s for %s: %w: %s", m.Origin, rec.Key, err, strings.TrimSpace(string(out)))
+		}
 	}
 	rec.Moved, rec.Adopted, rec.Landed = "", false, time.Now()
 	rec.Running, rec.Revive, rec.NativePID, rec.Seen, rec.Killed, rec.OwnStop = false, false, 0, time.Time{}, time.Time{}, false

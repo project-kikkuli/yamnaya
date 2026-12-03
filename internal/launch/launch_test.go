@@ -347,3 +347,33 @@ func TestNormalizeSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscardingARebuiltCloneTakesItWholeOnlyWhenNoOtherWorktreeHangsOffIt(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		t.Run(map[bool]string{false: "alone", true: "another worktree added to it"}[other], func(t *testing.T) {
+			base := t.TempDir()
+			clone := filepath.Join(base, "repo-wt-a")
+			run(t, base, "git", "init", "-q", "-b", "a", clone)
+			run(t, clone, "git", "commit", "-q", "--allow-empty", "-m", "root")
+			wt := filepath.Join(base, "repo-wt-b")
+			if other {
+				run(t, clone, "git", "worktree", "add", "-q", "-b", "b", wt)
+				os.WriteFile(filepath.Join(wt, "work.txt"), []byte("b's work"), 0o644)
+			}
+			err := Discard(Worktree{Path: clone, Branch: "a", GitDir: filepath.Join(clone, ".git")})
+			_, kept := os.Stat(clone)
+			if other {
+				if err == nil || kept != nil {
+					t.Fatalf("discarded a clone another worktree hangs off: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(wt, "work.txt")); err != nil {
+					t.Fatalf("the other worktree lost its work: %v", err)
+				}
+				return
+			}
+			if err != nil || kept == nil {
+				t.Fatalf("the clone stayed: %v", err)
+			}
+		})
+	}
+}

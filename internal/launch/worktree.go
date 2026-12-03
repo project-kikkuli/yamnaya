@@ -298,6 +298,10 @@ func Prune(gitDir string) error {
 func Discard(w Worktree) error {
 	root := filepath.Dir(w.GitDir)
 	if root == filepath.Clean(w.Path) {
+		// Another worktree added to the clone would go with it.
+		if list, err := git(root, "worktree", "list", "--porcelain"); err != nil || strings.Count(list, "worktree ") > 1 {
+			return fmt.Errorf("%s holds other worktrees, so ym leaves it: %v", w.Path, err)
+		}
 		return os.RemoveAll(w.Path)
 	}
 	_, err := git(root, "worktree", "remove", "--force", "--force", w.Path)
