@@ -166,14 +166,17 @@ func TestEndedGoalRetiresOldControlAndItsGenericRecoveryChore(t *testing.T) {
 func TestActualWakeIncludesBoundedQuietWorkerEvidenceWithoutCreatingTurns(t *testing.T) {
 	w := newOrgWorld(t)
 	g, m := w.goal(t, "repair importer", "/repo/august")
-	w.spawn("worker", m.Session)
 	old := w.clock
-	w.set("worker", func(s *Session) {
-		s.Status = Busy
-		s.Doing = Action{Tool: "Read", Detail: "parser.go", At: old}
-		s.Result = "Inspected parser"
-		s.ResultAt = old
-	})
+	for n := range 8 {
+		id := fmt.Sprintf("worker%d", n)
+		w.spawn(id, m.Session)
+		w.set(id, func(s *Session) {
+			s.Status = Busy
+			s.Doing = Action{Tool: "Read", Detail: "parser.go", At: old}
+			s.Result = "Inspected parser"
+			s.ResultAt = old
+		})
+	}
 	calls := 0
 	var payload string
 	w.core.BackgroundSend = func(_ Live, text string) error { calls++; payload = text; return nil }
@@ -201,10 +204,10 @@ func TestActualWakeIncludesBoundedQuietWorkerEvidenceWithoutCreatingTurns(t *tes
 		t.Fatal(err)
 	}
 	w.dispatch(t)
-	if calls != 1 || !strings.Contains(payload, "Quiet workers (observed timestamps") || !strings.Contains(payload, "Inspected parser") || !strings.Contains(payload, old.UTC().Format(time.RFC3339)) {
+	if calls != 1 || !strings.Contains(payload, "Quiet workers (3 of 8 shown;") || !strings.Contains(payload, "Inspected parser") || !strings.Contains(payload, old.UTC().Format(time.RFC3339)) {
 		t.Fatalf("quiet worker absent: calls=%d payload=%s", calls, payload)
 	}
-	if strings.Count(payload, "quiet progress") != 5 {
+	if strings.Count(payload, "quiet progress") != 5 || strings.Count(payload, "last result ") != 3 {
 		t.Fatalf("quiet context not capped: %s", payload)
 	}
 }

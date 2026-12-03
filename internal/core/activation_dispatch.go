@@ -172,10 +172,15 @@ func quietWakeContext(b Board, m Manager, actions []Activation) string {
 	}
 	var events []GoalEvent
 	var quietWorkers []string
+	quietWorkerCount := 0
 	var visit func(Node)
 	visit = func(n Node) {
 		for _, worker := range n.Workers {
-			if len(quietWorkers) >= 3 || !worker.Active() || worker.At.IsZero() || b.At.Sub(worker.At) < QuietAfter {
+			if !worker.Active() || worker.At.IsZero() || b.At.Sub(worker.At) < QuietAfter {
+				continue
+			}
+			quietWorkerCount++
+			if len(quietWorkers) >= 3 {
 				continue
 			}
 			line := fmt.Sprintf("%s: last activity %s %s", worker.Name, worker.At.UTC().Format(time.RFC3339), clip(worker.Activity, 100))
@@ -222,7 +227,7 @@ func quietWakeContext(b Board, m Manager, actions []Activation) string {
 		}
 	}
 	if len(quietWorkers) > 0 {
-		out.WriteString("Quiet workers (observed timestamps, no failure inferred):\n" + strings.Join(quietWorkers, "\n") + "\n")
+		fmt.Fprintf(&out, "Quiet workers (%d of %d shown; ym goal list --all shows all workers; observed timestamps, no failure inferred):\n%s\n", len(quietWorkers), quietWorkerCount, strings.Join(quietWorkers, "\n"))
 	}
 	if len(events) == 0 {
 		return out.String()
