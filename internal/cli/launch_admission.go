@@ -39,6 +39,7 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 		}
 		reading := sampled.Reading
 		host.Busy = reading.Busy
+		host.SwapIns = reading.SwapIns
 		reading.Host = host
 		if reason := launchMachineReason(reading, throttle.On()); reason != "" {
 			return &core.LaunchDeferred{Reason: reason}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/project-kikkuli/yamnaya/internal/disk"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
 	"github.com/project-kikkuli/yamnaya/internal/pressure"
+	"github.com/project-kikkuli/yamnaya/internal/slot"
 )
 
 func TestReplayingAQueuedLaunchFindsItsExistingNativeRecord(t *testing.T) {
@@ -62,5 +64,32 @@ func TestMachineSaturationQueuesLaunchesOnlyWhileYmsAgentsCauseIt(t *testing.T) 
 		if (got != "") != (free < 10) {
 			t.Fatalf("%d%% free: %q", free, got)
 		}
+	}
+}
+
+func TestLaunchDeferralReportsTheSamplersSwapInRate(t *testing.T) {
+	const gib = 1 << 30
+	for _, rate := range []float64{0, 120} {
+		t.Run(fmt.Sprintf("%.0f pages/s", rate), func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			pool, err := slot.Machine()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sampled := pressure.State{Reading: pressure.Reading{Host: pressure.Host{SwapIns: rate}, AgentMemory: 15 * gib}}
+			if err := sampled.Save(pool.Dir); err != nil {
+				t.Fatal(err)
+			}
+			read := machineMemory
+			t.Cleanup(func() { machineMemory = read })
+			machineMemory = func(*pressure.Meter) (pressure.Host, error) {
+				return pressure.Host{Level: pressure.LevelWarn, Memory: 24 * gib, Free: 4 * gib}, nil
+			}
+			err = machineLaunchAdmission(t.TempDir())(core.NewLaunch{})
+			want := fmt.Sprintf("swapping in %.0f pages/s", rate)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("admission %v, want %q", err, want)
+			}
+		})
 	}
 }
