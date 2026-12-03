@@ -17,6 +17,12 @@ func TestAMovedSessionResumesBesideTheOtherHostsCloneWithItsConversationAndWork(
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
+	for _, cloned := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a clone there", false: "no clone there"}[cloned], func(t *testing.T) { moveAndCheck(t, cloned) })
+	}
+}
+
+func moveAndCheck(t *testing.T, cloned bool) {
 	ran := fakeAgent(t)
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	here, there := filepath.Join(base, "here"), filepath.Join(base, "there")
@@ -32,7 +38,9 @@ func TestAMovedSessionResumesBesideTheOtherHostsCloneWithItsConversationAndWork(
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-q", "-m", "root")
 	git(t, repo, "push", "-q", "origin", "main")
-	git(t, filepath.Join(there, "dev"), "clone", "-q", filepath.Join(base, "origin.git"), "repo")
+	if cloned {
+		git(t, filepath.Join(there, "dev"), "clone", "-q", filepath.Join(base, "origin.git"), "repo")
+	}
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "pushed later")
 	git(t, repo, "push", "-q", "origin", "main")
 
@@ -103,5 +111,11 @@ func TestAMovedSessionResumesBesideTheOtherHostsCloneWithItsConversationAndWork(
 	}
 	if got := readFile(t, ran); !strings.HasPrefix(got, moved+" ") || !strings.Contains(got, "--resume s1") {
 		t.Errorf("the agent started as %q, want resuming s1 in %s", got, moved)
+	}
+	if _, err := to.End(rec.Key, ""); err != nil {
+		t.Fatalf("killing the moved session: %v", err)
+	}
+	if _, err := os.Stat(moved); err == nil {
+		t.Errorf("%s stayed after its kill", moved)
 	}
 }

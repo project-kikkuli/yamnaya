@@ -294,9 +294,12 @@ func Prune(gitDir string) error {
 	return nil
 }
 
-// Discard deletes the worktree even when it is dirty, keeping its branch.
+// Discard deletes the worktree even when it is dirty, keeping its branch; a clone revive rebuilt in its place goes whole.
 func Discard(w Worktree) error {
 	root := filepath.Dir(w.GitDir)
+	if root == filepath.Clean(w.Path) {
+		return os.RemoveAll(w.Path)
+	}
 	_, err := git(root, "worktree", "remove", "--force", "--force", w.Path)
 	return err
 }
