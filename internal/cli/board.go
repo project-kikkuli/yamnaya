@@ -148,14 +148,19 @@ type boardSnapshot struct {
 	at  time.Time
 }
 
-// write skips a board built before the usage meter's first scan, whose usage would replace the last snapshot's with none.
+// write skips a board built before the usage meter's first scan ended, whose usage would replace the last snapshot's with none.
+// A scan stamps its usage even when nothing moved, so that stamp is left out of what decides a rewrite.
 func (s *boardSnapshot) write(c *core.Core, dir string, b core.Board) error {
-	if c.Meter != nil && !b.Fleet.Ready {
+	if c.Meter != nil && !b.Fleet.Ready && !b.Fleet.Read {
 		return nil
 	}
 	out, err := hostBoard(c, b)
 	if err != nil {
 		return err
+	}
+	var observed time.Time
+	if out.Usage != nil {
+		observed, out.Usage.Observed = out.Usage.Observed, time.Time{}
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
@@ -164,6 +169,12 @@ func (s *boardSnapshot) write(c *core.Core, dir string, b core.Board) error {
 	now, sum := time.Now(), sha256.Sum256(raw)
 	if sum == s.sum && now.Sub(s.at) < core.SnapshotLate/2 {
 		return nil
+	}
+	if out.Usage != nil {
+		out.Usage.Observed = observed
+		if raw, err = json.Marshal(out); err != nil {
+			return err
+		}
 	}
 	at, err := json.Marshal(ts(now))
 	if err != nil {
