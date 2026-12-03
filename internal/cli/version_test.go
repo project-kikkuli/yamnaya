@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"io"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -43,16 +43,36 @@ func TestVersionNamesTheWorktreeCommitYmWasBuiltFrom(t *testing.T) {
 	}
 	git("-C", wt, "add", "-A")
 	git("-C", wt, "commit", "-q", "--allow-empty", "-m", "this source")
-	bin := filepath.Join(root, "ym")
-	if err := buildYm(runGo, io.Discard, wt, bin); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(bin, "version").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields := strings.Fields(string(out))
-	if head := git("-C", wt, "rev-parse", "HEAD"); len(fields) != 2 || fields[0] != sourceVersion() || fields[1] != head {
-		t.Fatalf("ym version = %q, want %s %s", out, sourceVersion(), head)
+	head := git("-C", wt, "rev-parse", "HEAD")
+	for _, tc := range []struct {
+		name, edit, want string
+	}{
+		{"clean tree", "", head},
+		{"edited tracked file", "internal/buildinfo/commit.go", head + "-dirty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.edit != "" {
+				f, err := os.OpenFile(filepath.Join(wt, tc.edit), os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fmt.Fprintln(f, "// edited")
+				f.Close()
+			}
+			bin := filepath.Join(root, "ym")
+			build := exec.Command("go", "build", "-o", bin, "./cmd/ym")
+			build.Dir = wt
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("go build: %v\n%s", err, out)
+			}
+			out, err := exec.Command(bin, "version").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := strings.Fields(string(out))
+			if len(fields) != 2 || fields[1] != tc.want || (tc.edit == "" && fields[0] != sourceVersion()) {
+				t.Fatalf("ym version = %q, want %s %s", out, sourceVersion(), tc.want)
+			}
+		})
 	}
 }
