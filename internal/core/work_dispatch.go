@@ -311,7 +311,7 @@ func (c *Core) StartWork(w RemoteAssignment) error {
 	if identity, err := c.Store.RelaySelf(); err != nil {
 		return err
 	} else if identity.Name == "" && w.Host != "" {
-		if err = c.Store.setRelaySelf(RelaySelf{Name: w.Host, Courier: w.Origin, Peers: identity.Peers, At: c.now()}); err != nil {
+		if err = c.Store.setRelaySelf(RelaySelf{Name: w.Host, Courier: identity.Courier, Peers: identity.Peers, At: c.now()}); err != nil {
 			return err
 		}
 	}
