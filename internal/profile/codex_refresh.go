@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -42,7 +43,20 @@ func RefreshCodex(dir string, within time.Duration, now time.Time, client *http.
 	return done, errors.Join(errs...)
 }
 
+// refreshCodexFile holds Codex's own auth.lock from the read to the write, as Codex does for each commit, so no Codex process
+// writes the login between them.
 func refreshCodexFile(path string, within time.Duration, now time.Time, client *http.Client) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		return false, nil
+	}
+	lock, err := os.OpenFile(filepath.Join(filepath.Dir(path), "auth.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return false, nil
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return false, nil

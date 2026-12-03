@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -185,6 +186,17 @@ func TestRefreshCodexRotatesOnlyLoginsNearExpiry(t *testing.T) {
 	if err := Add(dir, Profile{Harness: "codex", ID: "far", Root: far}); err != nil {
 		t.Fatal(err)
 	}
+	held, err := os.OpenFile(filepath.Join(os.Getenv("CODEX_HOME"), "auth.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := RefreshCodex(dir, 72*time.Hour, now, srv.Client()); err != nil || len(ids) != 0 || len(asked) != 0 {
+		t.Fatalf("refreshed %v while Codex held its auth lock: %v", ids, err)
+	}
+	held.Close()
 	ids, err := RefreshCodex(dir, 72*time.Hour, now, srv.Client())
 	if err != nil || len(ids) != 1 || ids[0] != "default" {
 		t.Fatalf("refreshed %v %v", ids, err)

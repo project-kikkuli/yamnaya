@@ -184,6 +184,8 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			}
 			if once {
 				err = errors.Join(err, relayHosts(ctx, e.core))
+				pushes.wg.Wait()
+				pools.wg.Wait()
 			}
 			if abandoned(dir) {
 				return endAbandoned(e.core, dir, cmd.ErrOrStderr())

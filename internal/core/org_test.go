@@ -467,32 +467,35 @@ func TestGreenPullRequestsGoToTheOwnerOnlyWhereNoManagerMayMerge(t *testing.T) {
 		wantQueue    bool
 		wantNotified bool
 	}{
-		{name: "goal agent, manager not cleared", repo: "august", kind: "goal", status: green, wantQueue: true},
-		{name: "goal agent, manager cleared", repo: "auth-plane", kind: "goal", status: green, wantNotified: true},
-		{name: "goal agent gone, manager not cleared", repo: "august", kind: "goal-gone", status: green, wantQueue: true},
-		{name: "goal agent gone, manager cleared", repo: "auth-plane", kind: "goal-gone", status: green},
-		{name: "owner's session, repo cleared", repo: "auth-plane", kind: "self", status: green, wantQueue: true},
-		{name: "owner's session, repo not cleared", repo: "august", kind: "self", status: green, wantQueue: true},
-		{name: "owner's session gone", repo: "august", kind: "self-gone", status: green, wantQueue: true},
-		{name: "written elsewhere, repo cleared", repo: "auth-plane", kind: "authored", status: green, wantQueue: true},
-		{name: "written elsewhere, repo not cleared", repo: "august", kind: "authored", status: green, wantQueue: true},
-		{name: "written by someone else", repo: "august", kind: "self", status: func(st *PRStatus) { st.Merge.Author = "bo" }},
-		{name: "red CI", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Failed = 1; st.Merge.MergeState = "UNSTABLE" }},
-		{name: "failing check though GitHub calls it clean", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Failed = 1 }},
-		{name: "failing check under a live session", repo: "august", kind: "self", status: func(st *PRStatus) { st.Failed = 1 }},
-		{name: "failing check, manager cleared", repo: "auth-plane", kind: "goal", status: func(st *PRStatus) { st.Failed = 1 }},
-		{name: "conflicted", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Merge.Mergeable = "CONFLICTING"; st.Merge.MergeState = "DIRTY" }},
-		{name: "no review decision", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Review = "" }},
-		{name: "no review decision, manager cleared", repo: "auth-plane", kind: "goal", status: func(st *PRStatus) { st.Review = "" }, wantNotified: true},
-		{name: "read too long ago", repo: "august", kind: "self", status: func(st *PRStatus) { st.Fetched = st.Fetched.Add(-prMergeFresh) }},
-		{name: "CI running", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Pending = 1 }},
-		{name: "open thread", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Unresolved = 1 }},
-		{name: "draft", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Merge.Draft = true }},
-		{name: "review required", repo: "august", kind: "authored", status: func(st *PRStatus) { st.Review = "REVIEW_REQUIRED"; st.Merge.MergeState = "BLOCKED" }},
-		{name: "merged", repo: "august", kind: "authored", status: func(st *PRStatus) { st.State = "MERGED" }},
+		{name: "goal agent, manager not cleared", repo: "widgets", kind: "goal", status: green, wantQueue: true},
+		{name: "goal agent, manager cleared", repo: "gateway", kind: "goal", status: green, wantNotified: true},
+		{name: "goal agent gone, manager not cleared", repo: "widgets", kind: "goal-gone", status: green, wantQueue: true},
+		{name: "goal agent gone, manager cleared", repo: "gateway", kind: "goal-gone", status: green},
+		{name: "owner's session, repo cleared", repo: "gateway", kind: "self", status: green, wantQueue: true},
+		{name: "owner's session, repo not cleared", repo: "widgets", kind: "self", status: green, wantQueue: true},
+		{name: "owner's session gone", repo: "widgets", kind: "self-gone", status: green, wantQueue: true},
+		{name: "written elsewhere, repo cleared", repo: "gateway", kind: "authored", status: green, wantQueue: true},
+		{name: "written elsewhere, repo not cleared", repo: "widgets", kind: "authored", status: green, wantQueue: true},
+		{name: "written by someone else", repo: "widgets", kind: "self", status: func(st *PRStatus) { st.Merge.Author = "bo" }},
+		{name: "red CI", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Failed = 1; st.Merge.MergeState = "UNSTABLE" }},
+		{name: "failing check though GitHub calls it clean", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Failed = 1 }},
+		{name: "failing check under a live session", repo: "widgets", kind: "self", status: func(st *PRStatus) { st.Failed = 1 }},
+		{name: "failing check, manager cleared", repo: "gateway", kind: "goal", status: func(st *PRStatus) { st.Failed = 1 }},
+		{name: "conflicted", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Merge.Mergeable = "CONFLICTING"; st.Merge.MergeState = "DIRTY" }},
+		{name: "no review decision", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Review = "" }},
+		{name: "no review decision, manager cleared", repo: "gateway", kind: "goal", status: func(st *PRStatus) { st.Review = "" }, wantNotified: true},
+		{name: "read too long ago", repo: "widgets", kind: "self", status: func(st *PRStatus) { st.Fetched = st.Fetched.Add(-prMergeFresh) }},
+		{name: "CI running", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Pending = 1 }},
+		{name: "open thread", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Unresolved = 1 }},
+		{name: "draft", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Merge.Draft = true }},
+		{name: "review required", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Review = "REVIEW_REQUIRED"; st.Merge.MergeState = "BLOCKED" }},
+		{name: "merged", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.State = "MERGED" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newOrgWorld(t)
+			if err := w.core.Store.SetAuthority("gateway", true); err != nil {
+				t.Fatal(err)
+			}
 			g, m := w.goal(t, "ship it", "/repo/"+tc.repo)
 			url := "https://github.com/acme/" + tc.repo + "/pull/7"
 			pr := PR{URL: url, Repo: "acme/" + tc.repo, Number: 7}

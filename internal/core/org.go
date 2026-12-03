@@ -147,7 +147,6 @@ CREATE TABLE IF NOT EXISTS ym_repo_authority (
 	repo TEXT PRIMARY KEY,
 	can_merge INTEGER NOT NULL
 );
-INSERT OR IGNORE INTO ym_repo_authority (repo, can_merge) VALUES ('auth-plane', 1), ('august', 0);
 CREATE TABLE IF NOT EXISTS ym_review_requests (
 	url TEXT PRIMARY KEY,
 	updated TEXT NOT NULL DEFAULT '',
