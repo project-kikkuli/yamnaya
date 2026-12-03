@@ -791,9 +791,9 @@ const tags = `{{define "copy"}}<button class="copy" type="button" data-copy="{{.
 	`{{define "tags"}}<span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Fresh.Brief}}<span class="tag{{if .Since}} quiet{{end}}">brief v{{.Fresh.Brief.Version}}, {{.Age .Fresh.Brief.CreatedAt}}{{if .Since}}, {{.Since}}{{end}}</span>{{else}}<span class="tag">no brief</span>{{end}}{{if .Plan}}{{if .Plan.Adopted}}<span class="tag">plan r{{.Plan.Revision}}</span>{{else}}<span class="tag unadopted">steer r{{.Plan.Revision}} not adopted</span>{{end}}{{end}}{{end}}` +
 	`{{define "items"}}{{range .}}<div class="card"><a href="{{at "/i/"}}{{.Seq}}"><b>{{.Lead}}</b></a> <span class="tag">{{.Kind}}</span><span class="tag">{{.State}}</span>{{template "copy" (copy (print "item " .ID) .Text)}}<p class="sec">{{.Question}}</p><p class="meta">{{.ID}}</p></div>{{end}}{{end}}`
 
-const liveTmpl = `{{define "live"}}<div class="card"><p><span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Moved}} moved {{.Moved}}{{end}}{{if .Asks}} · {{.Asks}} open ask{{if ne .Asks 1}}s{{end}}{{end}}{{if .Unadopted}} <span class="tag unadopted">{{.Unadopted}}</span>{{end}}</p>` +
+const liveTmpl = `{{define "live"}}<div class="card">{{if .Goal}}<h2>Goal</h2><p class="sec">{{.Goal}}</p>{{end}}{{if .Direction}}<h2>Current direction</h2><p class="meta">Recorded {{.DirectionAt}}</p><p class="sec">{{.Direction}}</p>{{end}}<p><span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Moved}} moved {{.Moved}}{{end}}{{if .Asks}} · {{.Asks}} open ask{{if ne .Asks 1}}s{{end}}{{end}}{{if .Unadopted}} <span class="tag unadopted">{{.Unadopted}}</span>{{end}}</p>` +
 	`{{range .Timers}}<div class="meta">timer {{.}}</div>{{end}}` +
-	`{{range .Rows}}<div class="who"><b>{{.Who}}</b> <span class="tag {{.State}}">{{.State}}</span>{{if .Context}}<span class="meta">{{.Context}}</span>{{end}}{{if .Doing}}<div class="meta">{{.Doing}}</div>{{end}}{{if .Result}}<div class="meta">→ {{.Result}}</div>{{end}}</div>{{end}}` +
+	`{{range .Rows}}<div class="who"><b>{{.Who}}</b> <span class="tag {{.State}}">{{.State}}</span>{{if .Context}}<span class="meta">{{.Context}}</span>{{end}}{{if .Doing}}<div class="meta">{{.Doing}}</div>{{end}}{{if .Result}}<div class="meta">Last result{{if .ResultAt}}, {{.ResultAt}}{{end}}: {{.Result}}</div>{{end}}</div>{{end}}` +
 	`{{if .PRs}}<h2>Pull requests</h2>{{range .PRs}}<div><a href="{{.URL}}">{{.Label}}</a> <span class="meta">{{.State}}</span></div>{{end}}{{end}}` +
 	`{{if .Events}}<h2>Latest events</h2>{{range .Events}}<div class="meta">{{.Age}} · {{.Kind}}{{if .Line}}: {{.Line}}{{end}}</div>{{end}}{{end}}` +
 	`{{range .Reports}}<h2><a href="{{at "/b/"}}{{.ID}}">{{.Name}}</a></h2>{{template "live" .}}{{end}}</div>{{end}}`
@@ -821,7 +821,7 @@ var briefPage = template.Must(template.New("brief").Funcs(siteFuncs).Parse(tags 
 <p class="meta">{{.ID}}{{if .Repo}} · {{.Repo}}{{end}}{{if .Artifact}} · <a href="{{.Artifact}}">artifact</a>{{end}}</p>
 <p>{{template "tags" .}}</p>
 {{if .Remote}}<p class="meta">{{.Remote}}</p>{{end}}
-{{if .Live}}<h2>Live now</h2><p class="meta">As of {{.LiveAsOf}}, read from ym's latest board; refreshes every 15 seconds.</p>{{template "live" .Live}}{{else}}<h2>Live now</h2><p class="meta">Not on ym's board right now (ended or not started); board as of {{.LiveAsOf}}.</p>{{end}}
+{{if .Live}}<h2>Live now</h2><p class="meta">As of {{.LiveAsOf}}, read from ym's latest board; refreshes every 15 seconds.</p>{{template "live" .Live}}{{else}}<h2>Live now</h2><p class="meta">Not observed on ym's latest board; board as of {{.LiveAsOf}}.</p>{{end}}
 {{with .Shown}}<h2>Manager's brief</h2><div class="card"><p class="meta">Brief v{{.Version}}, written {{$.Age .CreatedAt}}{{if $.Since}}, {{$.Since}}{{else}}, nothing meaningful since{{end}}{{template "copy" (copy "brief" $.Markdown)}}</p>{{range .Sections}}<h2>{{index . 0}}{{template "copy" (copy (index . 0) (index . 1))}}</h2><p class="sec">{{index . 1}}</p>{{end}}</div>
 {{else}}<p>No brief recorded yet.</p>{{end}}
 {{if .ContextText}}<h2>Context{{template "copy" (copy "context" .ContextText)}}</h2>

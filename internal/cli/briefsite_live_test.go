@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,9 +104,64 @@ func TestABriefPageLeadsWithLiveFactsAndSaysHowOldItsBriefIs(t *testing.T) {
 	}
 	defer res.Body.Close()
 	raw, _ = io.ReadAll(res.Body)
-	for _, w := range []string{"Not on ym's board right now (ended or not started)", "board as of 1m ago"} {
+	for _, w := range []string{"Not observed on ym's latest board", "board as of 1m ago"} {
 		if !strings.Contains(string(raw), w) {
 			t.Errorf("off-board page lacks %q", w)
+		}
+	}
+}
+
+func TestAutomaticBriefRetainsDatedResultsAndDirectionWithoutAnAuthoredBrief(t *testing.T) {
+	dir := t.TempDir()
+	st, err := core.OpenStore(filepath.Join(dir, "ym.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := &core.Core{Store: st, StateDir: dir, Procs: func() ([]proc.Proc, error) { return nil, nil }}
+	g, m, err := c.NewGoal("import the approved customer data", dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SteerContext(core.Board{}, m.ID, "Keep the existing import format because downstream billing depends on it.", core.Owner); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	node := core.Node{Manager: m, Goal: &g, Standing: core.StandMoving}
+	// A newer completed subagent follows older sessions in the board's worker order.
+	for i := 0; i < 6; i++ {
+		node.Workers = append(node.Workers, core.Worker{Name: fmt.Sprintf("completed-%d", i), State: "done", At: now.Add(-time.Duration(20-i) * time.Minute), Activity: fmt.Sprintf("outcome-%d", i)})
+	}
+	node.Workers = append(node.Workers, core.Worker{Name: "validator", State: "done", At: now.Add(-2 * time.Minute), Member: &core.Member{Facts: core.Facts{
+		Doing: core.Action{Tool: "Bash", Detail: "check-import", At: now.Add(-4 * time.Minute)}, Result: "approved rows match\nextra detail", ResultAt: now.Add(-2 * time.Minute),
+	}}})
+	site := &briefSite{core: c}
+	srv := httptest.NewServer(site)
+	defer srv.Close()
+	for _, elapsed := range []time.Duration{0, 10 * time.Minute} {
+		site.observe(core.Board{At: now.Add(elapsed), Tree: []core.Node{node}})
+		res, err := http.Get(srv.URL + "/b/" + g.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("GET = %d, %v", res.StatusCode, err)
+		}
+		body := string(raw)
+		for _, want := range []string{"Goal", g.Ask, "Current direction", "because downstream billing depends on it", "No brief recorded yet.", "validator", "outcome-2", "outcome-5", fmt.Sprintf("check-import, %dm ago", 4+int(elapsed.Minutes())), fmt.Sprintf("Last result, %dm ago: approved rows match", 2+int(elapsed.Minutes()))} {
+			if !strings.Contains(body, want) {
+				t.Errorf("elapsed %s: page lacks %q", elapsed, want)
+			}
+		}
+		for _, absent := range []string{"outcome-0", "outcome-1", "extra detail"} {
+			if strings.Contains(body, absent) {
+				t.Errorf("elapsed %s: page includes %q", elapsed, absent)
+			}
+		}
+		if strings.Index(body, "Current direction") > strings.Index(body, "validator") {
+			t.Error("purpose follows work instead of explaining it")
 		}
 	}
 }

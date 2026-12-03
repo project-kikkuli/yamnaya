@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 // liveView is what the latest board says about a goal or chief now, with no model's help; a chief's Reports roll its reports up.
 type liveView struct {
 	ID, Name, Standing, Moved, Unadopted string
+	Goal, Direction, DirectionAt         string
 	Asks                                 int
 	Timers                               []string
 	Rows                                 []liveRow
@@ -20,7 +22,7 @@ type liveView struct {
 }
 
 // liveRow is the manager or one agent: its state, latest tool call and its age, latest result line, and context size.
-type liveRow struct{ Who, State, Doing, Result, Context string }
+type liveRow struct{ Who, State, Doing, Result, ResultAt, Context string }
 
 type livePR struct{ URL, Label, State string }
 
@@ -28,6 +30,8 @@ type liveEvent struct{ Age, Kind, Line string }
 
 // liveEvents is how many of a goal's newest events the page lists.
 const liveEvents = 5
+
+const completedWorkers = 5
 
 // liveFacts are what the site shows of the board's live state; items and timers are read once per page.
 type liveFacts struct {
@@ -57,6 +61,7 @@ func (f liveFacts) view(n core.Node) liveView {
 	v := liveView{ID: m.Shown(), Name: m.Name, Standing: n.Standing}
 	if n.Goal != nil {
 		v.Name = n.Goal.Shown()
+		v.Goal = n.Goal.Ask
 		if !n.Goal.LastMovedAt.IsZero() {
 			v.Moved = ageAt(f.now, n.Goal.LastMovedAt)
 		}
@@ -66,8 +71,12 @@ func (f liveFacts) view(n core.Node) liveView {
 			v.Asks++
 		}
 	}
-	if st, ok := f.steers[m.ID]; ok && !st.Adopted() {
-		v.Unadopted = fmt.Sprintf("steer r%d not adopted", st.Revision)
+	if st, ok := f.steers[m.ID]; ok {
+		v.Direction = st.Text
+		v.DirectionAt = ageAt(f.now, st.CreatedAt)
+		if !st.Adopted() {
+			v.Unadopted = fmt.Sprintf("steer r%d not adopted", st.Revision)
+		}
 	}
 	for _, t := range f.timers {
 		if t.Manager == m.ID {
@@ -103,9 +112,20 @@ func (f liveFacts) view(n core.Node) liveView {
 		mgr.Doing = m.LastError
 	}
 	v.Rows = append(v.Rows, mgr)
-	for _, w := range n.Workers {
+	workers := append([]core.Worker(nil), n.Workers...)
+	sort.SliceStable(workers, func(i, j int) bool {
+		if workers[i].Active() != workers[j].Active() {
+			return workers[i].Active()
+		}
+		return workers[i].At.After(workers[j].At)
+	})
+	completed := 0
+	for _, w := range workers {
 		if !w.Active() {
-			continue
+			if completed == completedWorkers {
+				continue
+			}
+			completed++
 		}
 		row := liveRow{Who: w.Name, State: w.State}
 		if w.Member != nil {
@@ -114,6 +134,12 @@ func (f liveFacts) view(n core.Node) liveView {
 		for _, a := range n.Agents {
 			if w.Member == nil && a.Key() == w.Session {
 				f.fill(&row, a.Facts)
+			}
+		}
+		if row.Doing == "" && row.Result == "" && w.Activity != "" {
+			row.Doing = w.Activity
+			if !w.At.IsZero() {
+				row.Doing += ", " + ageAt(f.now, w.At)
 			}
 		}
 		v.Rows = append(v.Rows, row)
@@ -143,6 +169,9 @@ func (f liveFacts) fill(row *liveRow, facts core.Facts) {
 		}
 	}
 	row.Result, _, _ = strings.Cut(facts.Result, "\n")
+	if row.Result != "" && !facts.ResultAt.IsZero() {
+		row.ResultAt = ageAt(f.now, facts.ResultAt)
+	}
 	if facts.Context > 0 {
 		row.Context = core.Kilo(facts.Context) + " context"
 	}
