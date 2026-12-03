@@ -217,42 +217,47 @@ func TestRefreshCodexRotatesOnlyLoginsNearExpiry(t *testing.T) {
 	}
 }
 
-func TestRefreshClaudeWritesTheCLIStoreAndYieldsToTheCLIsLock(t *testing.T) {
+func TestRefreshClaudeFollowsTheCLIsLocksAndKeepsWhatItWroteMeanwhile(t *testing.T) {
 	dir := isolated(t)
 	noKeychain(t)
+	now := time.Now()
+	near := filepath.Join(t.TempDir(), "near")
+	far := filepath.Join(t.TempDir(), "far")
 	var asked []map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		asked = append(asked, body)
+		// The CLI saves a new MCP login while the refresh is in flight.
+		b, _ := os.ReadFile(filepath.Join(near, ".credentials.json"))
+		write(t, filepath.Join(near, ".credentials.json"), strings.Replace(string(b), "mcp-secret", "mcp-fresh", 1))
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "at-new", "refresh_token": "rt-rotated", "expires_in": 28800, "scope": "user:inference user:profile"})
 	}))
 	defer srv.Close()
 	old := ClaudeTokenURL
 	ClaudeTokenURL = srv.URL
 	defer func() { ClaudeTokenURL = old }()
-	now := time.Now()
-	near := filepath.Join(t.TempDir(), "near")
 	claudeLogin(t, near, filepath.Join(near, ".claude.json"), "n", "rt-near", now.Add(time.Hour))
-	far := filepath.Join(t.TempDir(), "far")
 	claudeLogin(t, far, filepath.Join(far, ".claude.json"), "f", "rt-far", now.Add(7*time.Hour))
 	for id, root := range map[string]string{"near": near, "far": far} {
 		if err := Add(dir, Profile{Harness: "claude", ID: id, Root: root}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(near, ".oauth_refresh.lock"), 0o755); err != nil {
+	lock := filepath.Join(near, ".oauth_refresh.lock")
+	if err := os.Mkdir(lock, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client()); err != nil || len(ids) != 0 || len(asked) != 0 {
-		t.Fatalf("refreshed %v under the CLI's lock: %v", ids, err)
+		t.Fatalf("refreshed %v under the CLI's live lock: %v", ids, err)
 	}
-	if err := os.Remove(filepath.Join(near, ".oauth_refresh.lock")); err != nil {
+	abandoned := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(lock, abandoned, abandoned); err != nil {
 		t.Fatal(err)
 	}
 	ids, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client())
 	if err != nil || len(ids) != 1 || ids[0] != "near" {
-		t.Fatalf("refreshed %v %v", ids, err)
+		t.Fatalf("refreshed %v past an abandoned lock: %v", ids, err)
 	}
 	if len(asked) != 1 || asked[0]["refresh_token"] != "rt-near" || asked[0]["grant_type"] != "refresh_token" || asked[0]["client_id"] == "" || asked[0]["scope"] != "user:inference user:profile" {
 		t.Fatalf("token request %v", asked)
@@ -267,13 +272,80 @@ func TestRefreshClaudeWritesTheCLIStoreAndYieldsToTheCLIsLock(t *testing.T) {
 		MCP map[string]string `json:"mcpOAuth"`
 	}
 	b, _ := os.ReadFile(filepath.Join(near, ".credentials.json"))
-	if err := json.Unmarshal(b, &stored); err != nil || stored.OAuth.Access != "at-new" || stored.OAuth.Refresh != "rt-rotated" || stored.OAuth.Plan != "max" || stored.MCP["box"] != "mcp-secret" ||
-		(time.UnixMilli(stored.OAuth.ExpiresAt).Sub(now)-8*time.Hour).Abs() > time.Second {
+	if err := json.Unmarshal(b, &stored); err != nil || stored.OAuth.Access != "at-new" || stored.OAuth.Refresh != "rt-rotated" || stored.OAuth.Plan != "max" ||
+		(time.UnixMilli(stored.OAuth.ExpiresAt).Sub(now)-8*time.Hour).Abs() > 5*time.Second {
 		t.Fatalf("rewritten login %+v %v", stored, err)
 	}
-	for _, lock := range []string{filepath.Join(near, ".oauth_refresh.lock"), near + ".lock"} {
-		if _, err := os.Stat(lock); !os.IsNotExist(err) {
-			t.Fatalf("%s left behind: %v", lock, err)
+	if stored.MCP["box"] != "mcp-fresh" {
+		t.Fatalf("the MCP login the CLI saved during the refresh was lost: %v", stored.MCP)
+	}
+	for _, l := range []string{lock, near + ".lock", filepath.Join(near, ".storage-write.lock")} {
+		if _, err := os.Stat(l); !os.IsNotExist(err) {
+			t.Fatalf("%s left behind: %v", l, err)
 		}
+	}
+}
+
+func TestKeychainLoginsNeverReachSecuritysArguments(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	write(t, filepath.Join(bin, "security"), "#!/bin/sh\necho \"argv: $*\" >> "+log+"\ncat >> "+log+"\n")
+	if err := os.Chmod(filepath.Join(bin, "security"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := keychain
+	keychain = filepath.Join(bin, "security")
+	t.Cleanup(func() { keychain = old })
+	s := storeOf(Profile{Harness: "claude", ID: "work", Root: "/r"})
+	doc := `{"claudeAiOauth":{"refreshToken":"rt-\"quoted\\secret"},"mcpOAuth":{"x":"` + strings.Repeat("m", 2000) + `"}}`
+	if err := s.write([]byte(doc), true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(log)
+	argv, stdin, _ := strings.Cut(string(got), "\n")
+	if strings.Contains(argv, "secret") || argv != "argv: -i" {
+		t.Fatalf("security ran with %q", argv)
+	}
+	if !strings.Contains(stdin, `-w "{\"claudeAiOauth\":{\"refreshToken\":\"rt-\\\"quoted\\\\secret\"}`) {
+		t.Fatalf("security read %q", stdin[:min(len(stdin), 200)])
+	}
+	if err := s.write([]byte(strings.Repeat("x", keychainLineMax)), true); err == nil {
+		t.Fatal("a login too long for one line went through")
+	}
+}
+
+func TestHeldLocksStayFreshAndAreNeverRemovedOnceTakenOver(t *testing.T) {
+	old := lockRenew
+	lockRenew = 20 * time.Millisecond
+	t.Cleanup(func() { lockRenew = old })
+	path := filepath.Join(t.TempDir(), ".oauth_refresh.lock")
+	l, ok := takeDir(path, time.Minute)
+	if !ok {
+		t.Fatal("free lock not taken")
+	}
+	past := time.Now().Add(-30 * time.Second).Truncate(time.Second)
+	os.Chtimes(path, past, past)
+	l.stamp = past
+	h := holdLocks()
+	h.add(l)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, _ := os.Stat(path); time.Since(info.ModTime()) < 10*time.Second {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if info, _ := os.Stat(path); time.Since(info.ModTime()) > 10*time.Second || !h.intact() {
+		t.Fatal("held lock was not renewed")
+	}
+	other := time.Now().Add(time.Hour)
+	os.Chtimes(path, other, other)
+	time.Sleep(100 * time.Millisecond)
+	h.releaseAll()
+	if h.intact() {
+		t.Fatal("a lock another process took over still reads as held")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("released a lock another process holds")
 	}
 }

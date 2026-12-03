@@ -54,7 +54,7 @@ func refreshPool(dir string, now time.Time) ([]string, error) {
 }
 
 func refreshLogins(dir string, codexWithin, claudeWithin time.Duration, now time.Time) ([]string, error) {
-	client := &http.Client{Timeout: time.Minute}
+	client := &http.Client{Timeout: 20 * time.Second}
 	codex, codexErr := profile.RefreshCodex(dir, codexWithin, now, client)
 	claude, claudeErr := profile.RefreshClaude(dir, claudeWithin, now, client)
 	var out []string

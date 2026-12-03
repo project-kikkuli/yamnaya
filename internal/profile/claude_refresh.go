@@ -2,6 +2,7 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,6 +64,9 @@ func claudeDue(b []byte, within time.Duration, now time.Time) (string, []string,
 	return refresh, scopes, refresh != "" && time.UnixMilli(expires).Sub(now) < within
 }
 
+// refreshClaudeStore follows Claude Code's own refresh: under its two refresh locks it reads the login again and refreshes it
+// only if it is still due, then under its write lock it reads the document again and replaces only the tokens, so MCP logins
+// and anything else the CLI wrote meanwhile stay.
 func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, client *http.Client) (bool, error) {
 	b, _, err := s.read()
 	if err != nil || b == nil {
@@ -71,54 +75,47 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if _, _, due := claudeDue(b, within, now); !due {
 		return false, nil
 	}
-	release, ok := s.lock(now)
-	if !ok {
+	held := holdLocks()
+	defer held.releaseAll()
+	if !s.refreshLocks(held) {
 		return false, nil
 	}
-	defer release()
 	b, inKeychain, err := s.read()
-	if err != nil {
+	if err != nil || b == nil {
 		return false, err
 	}
 	refresh, scopes, due := claudeDue(b, within, now)
 	if !due {
 		return false, nil
 	}
-	body, _ := json.Marshal(map[string]string{"grant_type": "refresh_token", "refresh_token": refresh, "client_id": claudeClientID, "scope": strings.Join(scopes, " ")})
-	resp, err := client.Post(ClaudeTokenURL, "application/json", bytes.NewReader(body))
+	if inKeychain && len(s.keychainLine(b)) > keychainLineMax-200 {
+		return false, fmt.Errorf("the login is too long to write back through security's stdin, so it is left for Claude Code to refresh")
+	}
+	fresh, err := claudeTokens(client, refresh, scopes)
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return false, err
+	lock, ok := s.writeLock(held)
+	if !ok || !held.intact() {
+		return false, fmt.Errorf("refreshed, but could not hold Claude Code's locks to write the login back")
 	}
-	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error any `json:"error"`
-		}
-		json.Unmarshal(answer, &e)
-		return false, fmt.Errorf("token endpoint answered %d: %v", resp.StatusCode, e.Error)
+	defer held.drop(lock)
+	latest, inKeychain, err := s.read()
+	if err != nil || latest == nil {
+		return false, fmt.Errorf("refreshed, but the login could not be read again to write it back: %v", err)
 	}
-	var fresh struct {
-		Access        string `json:"access_token"`
-		Refresh       string `json:"refresh_token"`
-		ExpiresIn     int64  `json:"expires_in"`
-		RefreshExpiry int64  `json:"refresh_token_expires_in"`
-		Scope         string `json:"scope"`
+	doc, oauth, ok := claudeOAuth(latest)
+	if !ok {
+		return false, fmt.Errorf("refreshed, but the stored login is no longer readable")
 	}
-	if err := json.Unmarshal(answer, &fresh); err != nil || fresh.Access == "" || fresh.ExpiresIn <= 0 {
-		return false, fmt.Errorf("token endpoint answered without an access token")
-	}
-	doc, oauth, _ := claudeOAuth(b)
+	at := time.Now()
 	oauth["accessToken"], _ = json.Marshal(fresh.Access)
 	if fresh.Refresh != "" {
 		oauth["refreshToken"], _ = json.Marshal(fresh.Refresh)
 	}
-	oauth["expiresAt"], _ = json.Marshal(now.Add(time.Duration(fresh.ExpiresIn) * time.Second).UnixMilli())
+	oauth["expiresAt"], _ = json.Marshal(at.Add(time.Duration(fresh.ExpiresIn) * time.Second).UnixMilli())
 	if fresh.RefreshExpiry > 0 {
-		oauth["refreshTokenExpiresAt"], _ = json.Marshal(now.Add(time.Duration(fresh.RefreshExpiry) * time.Second).UnixMilli())
+		oauth["refreshTokenExpiresAt"], _ = json.Marshal(at.Add(time.Duration(fresh.RefreshExpiry) * time.Second).UnixMilli())
 	}
 	if fresh.Scope != "" {
 		oauth["scopes"], _ = json.Marshal(strings.Fields(fresh.Scope))
@@ -130,3 +127,46 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	}
 	return true, s.write(out, inKeychain)
 }
+
+type claudeFresh struct {
+	Access        string `json:"access_token"`
+	Refresh       string `json:"refresh_token"`
+	ExpiresIn     int64  `json:"expires_in"`
+	RefreshExpiry int64  `json:"refresh_token_expires_in"`
+	Scope         string `json:"scope"`
+}
+
+func claudeTokens(client *http.Client, refresh string, scopes []string) (claudeFresh, error) {
+	var fresh claudeFresh
+	body, _ := json.Marshal(map[string]string{"grant_type": "refresh_token", "refresh_token": refresh, "client_id": claudeClientID, "scope": strings.Join(scopes, " ")})
+	ctx, cancel := context.WithTimeout(context.Background(), claudeRequestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ClaudeTokenURL, bytes.NewReader(body))
+	if err != nil {
+		return fresh, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fresh, err
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fresh, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error any `json:"error"`
+		}
+		json.Unmarshal(answer, &e)
+		return fresh, fmt.Errorf("token endpoint answered %d: %v", resp.StatusCode, e.Error)
+	}
+	if err := json.Unmarshal(answer, &fresh); err != nil || fresh.Access == "" || fresh.ExpiresIn <= 0 {
+		return fresh, fmt.Errorf("token endpoint answered without an access token")
+	}
+	return fresh, nil
+}
+
+// claudeRequestTimeout keeps a refresh well inside the minute after which Claude Code may take over a refresh lock.
+const claudeRequestTimeout = 20 * time.Second
