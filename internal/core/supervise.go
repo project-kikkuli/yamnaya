@@ -12,7 +12,7 @@ var timeZero time.Time
 const (
 	// StartGrace is how long a launched session may take to show up on the board before ym counts it dead.
 	StartGrace = 2 * time.Minute
-	// QuietAfter is how long a goal may go without anything moving before its manager is nudged, and between nudges.
+	// QuietAfter is when the display marks observed activity as quiet.
 	QuietAfter = 30 * time.Minute
 	// Nudges is how many nudges a quiet manager gets before its goal shows as stuck in the owner's queue.
 	Nudges = 2
@@ -47,9 +47,7 @@ func (b Board) Alive(m Manager) bool {
 	return false
 }
 
-// Supervise keeps every active goal's manager and every chief running and moving: a dead one is relaunched with backoff, a quiet
-// one is nudged, and one still stuck after its nudges, or one that cannot be launched, puts one stuck row in the owner's queue.
-// It leaves alone a manager or chief ym is off for.
+// Supervise recovers ended managers and records concrete failures; elapsed silence only ages the displayed activity.
 func (c *Core) Supervise(b Board) error {
 	o, err := c.LoadOrg()
 	if err != nil {
@@ -95,9 +93,6 @@ func (c *Core) Supervise(b Board) error {
 	if err := c.noticeExits(b, o); err != nil {
 		errs = append(errs, err)
 	}
-	if err := c.noticeHung(b, o); err != nil {
-		errs = append(errs, err)
-	}
 	if err := c.noticeLimited(b, o); err != nil {
 		errs = append(errs, err)
 	}
@@ -123,37 +118,7 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 	now := c.now()
 	alive := b.Alive(m)
 	starting := !m.LaunchedAt.IsZero() && now.Sub(m.LaunchedAt) < StartGrace && m.LastError == ""
-	s, _ := b.Session(m.Session)
-	hung := alive && !starting && s.Hung(now, c.Woke)
 	switch {
-	case hung:
-		if now.Before(m.NextAttempt) {
-			break
-		}
-		if err := c.CheckLaunch(NewLaunch{Repo: m.Repo, Directory: m.Directory}); err != nil {
-			m.LastError = err.Error()
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
-			break
-		}
-		previousFailures, previousAttempt := m.Failures, m.NextAttempt
-		m.Failures++
-		m.NextAttempt = now.Add(backoff(m.Failures))
-		if _, err := c.Stop(s); err != nil {
-			m.LastError = "hung since " + s.lastActive().Local().Format(time.DateTime) + "; " + err.Error()
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
-			break
-		}
-		m = c.relaunch(b, o, m)
-		if strings.HasPrefix(m.LastError, "queued for machine capacity:") {
-			m.Failures, m.NextAttempt = previousFailures, previousAttempt
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
-		}
 	case alive && !starting:
 		if m.Failures > 0 || !m.NextAttempt.IsZero() {
 			m.Failures, m.NextAttempt = 0, timeZero
@@ -202,76 +167,26 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 		}
 		g.Version++
 	}
-	if !alive || hung || g.State == GoalVerifying {
+	if !alive || g.State == GoalVerifying {
 		return nil
 	}
 	return c.watchQuiet(b, o, act, m, g)
 }
 
-// watchQuiet moves the goal's clock on anything that moved and nudges, then flags, a manager whose goal stopped moving. A usage limit
-// holds the clock, and what the goal correctly waits on moves it, so only a goal nothing will move reaches the owner.
+// watchQuiet records observed movement without turning elapsed silence into an action.
 func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error {
-	now := c.now()
 	moved := c.lastMoved(act, m)
-	for _, s := range act.sessions[m.ID] {
-		if s.QuotaAt.IsZero() {
-			continue
-		}
-		if until := s.limitUntil(b.Fleet.Limits, now); !until.After(now) && until.After(moved) {
-			moved = until
-		} else if until.After(now) {
-			moved = now
-		}
-	}
-	if moved.Sub(g.LastMovedAt) >= time.Minute || (moved.After(g.LastMovedAt) && (g.State == GoalStuck || m.Nudges > 0)) || (m.Nudges > 0 && g.LastMovedAt.After(m.NudgedAt)) {
-		return c.noteMoved(m, g, moved)
-	}
-	since := g.LastMovedAt
-	if m.NudgedAt.After(since) {
-		since = m.NudgedAt
-	}
-	if now.Sub(since) < QuietAfter {
-		return nil
-	}
-	if c.inFlight(b, o, m) {
-		return c.noteMoved(m, g, now)
-	}
 	last, err := c.Store.lastMovement(g.ID)
 	if err != nil {
 		return err
 	}
-	if last.After(g.LastMovedAt) {
-		return c.noteMoved(m, g, last)
+	if last.After(moved) {
+		moved = last
 	}
-	if g.State == GoalStuck {
-		return nil
+	if moved.After(g.LastMovedAt) || (g.State == GoalStuck && strings.HasPrefix(g.Evidence, quietEvidence)) || m.Nudges > 0 {
+		return c.noteMoved(m, g, moved)
 	}
-	was := g.State
-	g.State, g.AckedAt = GoalStuck, timeZero
-	g.Evidence = fmt.Sprintf("%snothing moved since %s", quietEvidence, g.LastMovedAt.Local().Format(time.DateTime))
-	g.Evidence += c.lastSeen(b, m)
-	return c.saveStuck(g, was)
-}
-
-// lastSeen is what ym last saw of the manager, for the evidence of a goal that stopped moving.
-func (c *Core) lastSeen(b Board, m Manager) string {
-	s, ok := b.Session(m.Session)
-	switch {
-	case !ok:
-		return "; manager session not on the board"
-	case c.signedOut(s):
-		login, cmd := loginOf(s.Session)
-		return fmt.Sprintf("; manager pane shows a login prompt: %s is signed out (%s)", login, cmd)
-	case s.Prompt != nil:
-		return "; manager waits on a dialog: " + s.Prompt.String()
-	case s.Doing.Tool != "":
-		return "; last doing " + s.Doing.String()
-	}
-	result, _, _ := strings.Cut(strings.TrimSpace(s.Result), "\n")
-	if result == "" {
-		return "; manager " + s.Status.String() + ", nothing written yet"
-	}
-	return "; manager " + s.Status.String() + ", last wrote: " + clip(result, 120)
+	return nil
 }
 
 // noteMoved records that the goal moved at moved: it is quiet no longer and its manager's nudges start over.
@@ -301,54 +216,30 @@ func (c *Core) saveStuck(g Goal, was string) error {
 	return err
 }
 
-// activity is what Supervise reads once per cycle to tell whether each manager's goal moved: the sessions in each manager's tree,
-// and the managers with an ask waiting on the owner.
+// activity holds the observed sessions in each manager's tree.
 type activity struct {
 	sessions map[string][]*Live
-	asking   map[string]bool
 }
 
 func (c *Core) activity(b Board, o Org) activity {
-	act := activity{sessions: map[string][]*Live{}, asking: map[string]bool{}}
+	act := activity{sessions: map[string][]*Live{}}
 	for i := range b.Sessions {
 		if owner, ok := o.Managed(b.Sessions[i].Key(), b.parents); ok {
 			act.sessions[owner.ID] = append(act.sessions[owner.ID], &b.Sessions[i])
 		}
 	}
-	if items, err := c.Store.Items(ItemFilter{States: []string{ItemOpen}}); err == nil {
-		for _, it := range items {
-			if it.Recipient == Owner && o.Sessions[it.Session] != "" {
-				act.asking[o.Sessions[it.Session]] = true
-			}
-		}
-	}
 	return act
 }
 
-// lastMoved is the latest sign of life in m's goal: its sessions' turns, or now while any of them works, holds or waits for a slot,
-// or it waits on the owner. A session its usage limit stopped moves nothing.
+// lastMoved is the latest recorded activity in the manager's tree, independent of the scan time.
 func (c *Core) lastMoved(act activity, m Manager) time.Time {
 	now := c.now()
 	var latest time.Time
-	seen := func(t time.Time) {
-		if t.After(latest) && !t.After(now) {
-			latest = t
-		}
-	}
 	for _, s := range act.sessions[m.ID] {
-		if !s.QuotaAt.IsZero() {
-			continue
+		at := s.lastActive()
+		if at.After(latest) && !at.After(now) {
+			latest = at
 		}
-		if s.Slot || s.Status == Waiting || s.Status == Onboarding {
-			return now
-		}
-		if s.Status == Busy && !s.Hung(now, c.Woke) {
-			return now
-		}
-		seen(s.lastActive())
-	}
-	if act.asking[m.ID] {
-		return now
 	}
 	return latest
 }

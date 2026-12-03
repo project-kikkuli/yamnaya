@@ -14,7 +14,7 @@ type Worker struct {
 	Session string
 	Member  *Member
 	Name    string
-	// State is busy, waiting, onboarding, idle, hung, adrift or done.
+	// State is the observed session state or done.
 	State string
 	// Activity is the latest thing the worker did or said, At when.
 	Activity string
@@ -78,8 +78,6 @@ func (n Node) Working() (active, done int) {
 
 func liveState(s Live, now, woke time.Time) string {
 	switch {
-	case s.Status == Busy && s.Hung(now, woke):
-		return "hung"
 	case len(s.Drift) > 0:
 		return "adrift"
 	case s.Status == Moved || s.Status == Unknown:

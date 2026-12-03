@@ -20,7 +20,7 @@ const (
 	StandQuiet  = "quiet"
 	// StandAdrift is a goal whose manager or an agent of it is busy going nowhere.
 	StandAdrift = "adrift"
-	StandDown   = "down"
+	StandDown   = "not observed"
 	StandStuck  = "stuck"
 	// StandVerifying is a goal its manager called done while ym checks it.
 	StandVerifying = "verifying"

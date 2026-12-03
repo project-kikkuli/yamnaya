@@ -97,7 +97,7 @@ func TestOneShotReadsCallAHostStillSilentAtTheirDeadlineUnreachable(t *testing.T
 	isolate(t, func(t *testing.T) {
 		r := newRemoteHosts([]string{"slow"}, time.Second, nil)
 		r.ssh, r.timeout = fakeSSH(t), 5*time.Second
-		if got := r.Boards()[0].State(); got != "unreachable: no answer in 1s" {
+		if got := r.Boards()[0].State(); got != "contact failed: no answer in 1s" {
 			t.Errorf("state = %q", got)
 		}
 	})
@@ -159,9 +159,9 @@ func TestAHostReadsAsHowOldItsBoardIsAndHowLongItHasGoneWithoutAnswering(t *test
 		want    string
 	}{
 		{"fresh snapshot", []string{withAt(time.Now())}, "1 sessions"},
-		{"snapshot from before its serve stalled", []string{withAt(time.Now().Add(-9 * time.Minute))}, "1 sessions, board 9m old: its ym serve is behind"},
+		{"snapshot from before its serve stalled", []string{withAt(time.Now().Add(-9 * time.Minute))}, "1 sessions, snapshot 9m old"},
 		{"answered, then stopped answering", []string{withAt(time.Now().Add(-time.Minute)), ""}, "no answer for 0s (last good "},
-		{"never answered", []string{""}, "unreachable: "},
+		{"never answered", []string{""}, "contact failed: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRemoteHosts([]string{"box"}, 5*time.Second, nil)

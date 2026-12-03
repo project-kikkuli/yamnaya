@@ -44,14 +44,14 @@ func (w *orgWorld) claimSlot(t *testing.T, session string, waiting bool) func() 
 	return stop
 }
 
-func TestTheQuietWatchEndsInAFlagUnlessTheGoalCorrectlyWaits(t *testing.T) {
+func TestQuietObservationDoesNotFlagWaitingOrIdleWork(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		arrange   func(t *testing.T, w *orgWorld, g Goal, m Manager)
 		cycle     func(t *testing.T, w *orgWorld, g Goal, m Manager)
 		wantStuck bool
 	}{
-		{name: "nothing in flight", wantStuck: true},
+		{name: "nothing in flight"},
 		{name: "a wake set", arrange: func(t *testing.T, w *orgWorld, g Goal, m Manager) {
 			if _, err := w.core.SetWake(m.Session, w.clock.Add(24*time.Hour), "the hold"); err != nil {
 				t.Fatal(err)
@@ -129,8 +129,8 @@ func TestAWaitForASlotIsWorkInFlightAndNotAHang(t *testing.T) {
 			}
 			w.clock = w.clock.Add(HungAfter + time.Minute)
 			w.loop(t, 1)
-			if kinds := w.kinds(t, g.ID); !slices.Contains(kinds, EventAgentHung) {
-				t.Fatalf("events %q: silence long after the slot ended is a hang", kinds)
+			if kinds := w.kinds(t, g.ID); slices.Contains(kinds, EventAgentHung) {
+				t.Fatalf("events %q: silence long after the slot ended must stay passive", kinds)
 			}
 		})
 	}
@@ -291,144 +291,30 @@ func TestAUsageLimitIsItsOwnState(t *testing.T) {
 	})
 }
 
-func TestARelayDestinationThatStopsPullingWakesWhoWaitsAndTellsTheOwner(t *testing.T) {
-	const dest = "laptop"
-	send := func(t *testing.T, w *orgWorld, requester string) {
-		t.Helper()
-		if err := w.core.Relay(dest, RelayYM, relayYM{Args: []string{"goal", "send", "--relayed", "mgr51", "hello"}, Requester: requester}); err != nil {
-			t.Fatal(err)
-		}
+func TestElapsedRelaySilenceLeavesCommandsQueuedWithoutWakingAnyone(t *testing.T) {
+	w := newOrgWorld(t)
+	g, m := w.goal(t, "ship the importer", "/repo/august")
+	var notified int
+	w.core.Notify = func(string, string) error { notified++; return nil }
+	if err := w.core.Relay("laptop", RelayYM, relayYM{Args: []string{"goal", "send", "--relayed", "mgr51", "hello"}, Requester: m.Session}); err != nil {
+		t.Fatal(err)
 	}
-	deliver := func(t *testing.T, w *orgWorld) {
-		t.Helper()
-		pending, err := w.core.Store.PendingRelays()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var seqs []int64
-		for _, r := range pending {
-			if r.Dest == dest {
-				seqs = append(seqs, r.Seq)
-			}
-		}
-		if err := w.core.Store.markRelayed(seqs, w.clock); err != nil {
-			t.Fatal(err)
-		}
-	}
-	count := func(t *testing.T, w *orgWorld, g Goal, kind string) int {
-		t.Helper()
-		n := 0
-		for _, k := range w.kinds(t, g.ID) {
-			if k == kind {
-				n++
-			}
-		}
-		return n
-	}
-	relayItems := func(w *orgWorld) int {
-		n := 0
-		for _, it := range ownerItems(w.board(t)) {
-			if strings.Contains(it.Question, dest) {
-				n++
-			}
-		}
-		return n
-	}
-
-	t.Run("an outage and its recovery", func(t *testing.T) {
-		w := newOrgWorld(t)
-		var shown []string
-		w.core.Notify = func(title, body string) error {
-			if strings.Contains(title, "relay") {
-				shown = append(shown, title)
-			}
-			return nil
-		}
-		g, m := w.goal(t, "ship the importer", "/repo/august")
-		other, n := w.goal(t, "ship the exporter", "/repo/august")
-		bystander, _ := w.goal(t, "ship the docs", "/repo/august")
-		send(t, w, m.Session)
-		w.clock = w.clock.Add(RelayStallAfter - time.Minute)
+	for range 3 {
+		w.clock = w.clock.Add(24 * time.Hour)
 		w.loop(t, 1)
-		if count(t, w, g, EventRelayStalled) != 0 || relayItems(w) != 0 {
-			t.Fatal("a relay waiting under the threshold is no stall")
-		}
-		w.clock = w.clock.Add(2 * time.Minute)
-		w.loop(t, 3)
 		w.dispatch(t)
-		if count(t, w, g, EventRelayStalled) != 1 || relayItems(w) != 1 || len(shown) != 1 {
-			t.Fatalf("stalled events %d, owner items %d, notifications %q; want one each", count(t, w, g, EventRelayStalled), relayItems(w), shown)
-		}
-		if !slices.ContainsFunc(w.handedTo(m.Session), func(s string) bool { return strings.Contains(s, "relay to laptop stalled") }) {
-			t.Fatalf("manager heard %q", w.handedTo(m.Session))
-		}
-		send(t, w, n.Session)
-		w.loop(t, 2)
-		if count(t, w, other, EventRelayStalled) != 1 {
-			t.Fatal("a command queued during the outage wakes its manager at once")
-		}
-		if count(t, w, bystander, EventRelayStalled) != 0 {
-			t.Fatal("a goal with nothing waiting hears nothing")
-		}
-		w.clock = w.clock.Add(time.Hour)
-		w.loop(t, 2)
-		if count(t, w, g, EventRelayStalled) != 1 || relayItems(w) != 1 || len(shown) != 1 {
-			t.Fatalf("an outage tells everyone once however long it lasts: %d events, %d items, %q", count(t, w, g, EventRelayStalled), relayItems(w), shown)
-		}
-		deliver(t, w)
-		w.loop(t, 3)
-		if count(t, w, g, EventRelayBack) != 1 || count(t, w, other, EventRelayBack) != 1 || relayItems(w) != 0 || len(shown) != 2 {
-			t.Fatalf("recovery events %d and %d, owner items %d, notifications %q", count(t, w, g, EventRelayBack), count(t, w, other, EventRelayBack), relayItems(w), shown)
-		}
-		send(t, w, m.Session)
-		w.clock = w.clock.Add(RelayStallAfter + time.Minute)
-		w.loop(t, 1)
-		if count(t, w, g, EventRelayStalled) != 2 || len(shown) != 3 {
-			t.Fatalf("a second outage tells again: %d events, %q", count(t, w, g, EventRelayStalled), shown)
-		}
-	})
-
-	t.Run("a refused relay shows the host still takes them", func(t *testing.T) {
-		w := newOrgWorld(t)
-		g, m := w.goal(t, "ship the importer", "/repo/august")
-		send(t, w, m.Session)
-		pending, _ := w.core.Store.PendingRelays()
-		if _, err := w.core.Store.noteRefused(w.core.SelfName(), []RelayRef{{Origin: w.core.SelfName(), OriginSeq: pending[0].Seq, Error: "no such goal yet"}}, w.clock); err != nil {
-			t.Fatal(err)
-		}
-		w.clock = w.clock.Add(time.Hour)
-		w.loop(t, 1)
-		if count(t, w, g, EventRelayStalled) != 0 || relayItems(w) != 0 {
-			t.Fatal("a refusal is reported its own way, not as a stall")
-		}
-	})
-
-	t.Run("the owner's notification does not wait on the stalled host", func(t *testing.T) {
-		w := newOrgWorld(t)
-		if err := w.core.Store.setRelaySelf(RelaySelf{Name: "vm", Courier: dest, At: w.clock}); err != nil {
-			t.Fatal(err)
-		}
-		_, m := w.goal(t, "ship the importer", "/repo/august")
-		send(t, w, m.Session)
-		w.clock = w.clock.Add(RelayStallAfter + time.Minute)
-		w.loop(t, 1)
-		notifies := func() int {
-			pending, _ := w.core.Store.PendingRelays()
-			n := 0
-			for _, r := range pending {
-				if r.Kind == RelayNotify {
-					n++
-				}
-			}
-			return n
-		}
-		if notifies() != 0 || relayItems(w) != 1 {
-			t.Fatalf("%d notifications queued on the stalled host, %d owner items", notifies(), relayItems(w))
-		}
-		deliver(t, w)
-		w.loop(t, 1)
-		if notifies() != 1 {
-			t.Fatalf("%d notifications queued after recovery, want one saying it is back", notifies())
-		}
-	})
+	}
+	if got := w.handedTo(m.Session); len(got) != 0 {
+		t.Fatalf("relay silence woke manager: %q", got)
+	}
+	if notified != 0 {
+		t.Fatalf("relay silence notified owner %d times", notified)
+	}
+	pending, err := w.core.Store.PendingRelays()
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending=%v err=%v", pending, err)
+	}
+	if kinds := w.kinds(t, g.ID); slices.Contains(kinds, EventRelayStalled) {
+		t.Fatalf("silence created relay outage: %v", kinds)
+	}
 }

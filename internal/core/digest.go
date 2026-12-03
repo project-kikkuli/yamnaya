@@ -452,10 +452,9 @@ func (s *Store) addDigest(manager string, action, quiet Rollup) error {
 	return s.saveDigest(manager, r)
 }
 
-// busyTold reports whether told already reached s in the turn it is taking, or s cannot take a message now. A hung session is taking
-// no turn, and no event but this message reaches a hung manager.
+// busyTold reports whether told already reached the current turn, or a dialog holds the session.
 func (c *Core) busyTold(s Live, told time.Time) bool {
-	return s.Status == Waiting || s.Status == Onboarding || s.Prompt != nil || s.Status == Busy && !s.Hung(c.now(), c.Woke) && told.After(s.Since)
+	return s.Status == Waiting || s.Status == Onboarding || s.Prompt != nil || s.Status == Busy && told.After(s.Since)
 }
 
 // flushDigest keeps summaries available for reads; concrete actions are queued from their source events.

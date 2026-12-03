@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// LiveState is how the session stands now: busy, waiting, idle, hung or adrift.
+// LiveState is the observed session state without inferring failure from elapsed time.
 func (c *Core) LiveState(s Live, now time.Time) string { return liveState(s, now, c.Woke) }
 
 // EventsSince counts the meaningful events on the node's goals newer than t; more is set when a goal's carried events all are, so

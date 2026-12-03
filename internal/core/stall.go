@@ -43,31 +43,6 @@ func (s Live) Hung(now, woke time.Time) bool {
 	return s.Status == Busy && !s.lastActive().IsZero() && now.Sub(quiet) >= HungAfter
 }
 
-// noticeHung records each hung agent once per stall, with what it last did.
-func (c *Core) noticeHung(b Board, o Org) error {
-	now := c.now()
-	for _, s := range b.Sessions {
-		key := s.Key()
-		if !s.Hung(now, c.Woke) {
-			continue
-		}
-		if _, isManager := o.ManagerOf(key); isManager {
-			continue
-		}
-		at := s.lastActive()
-		ref := Short(s.ID)
-		text := fmt.Sprintf("agent %s looks hung: no tool call, reply or subagent activity since %s.", Short(key), at.Local().Format(time.Kitchen))
-		if s.Doing.Tool != "" {
-			text += " Last doing " + clip(s.Doing.String(), 30) + "."
-		}
-		text += fmt.Sprintf(" ym open %s shows it; ym kill %s --yes ends it.", ref, ref)
-		if err := c.noticeAgent(b, o, key, EventAgentHung, text, "hung\x00"+key+"\x00"+at.UTC().Format(time.RFC3339Nano)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // limitHold is how long a session a usage limit stopped is left alone when ym cannot read when that limit resets.
 const limitHold = time.Hour
 

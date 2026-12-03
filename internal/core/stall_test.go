@@ -2,63 +2,45 @@ package core
 
 import (
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/project-kikkuli/yamnaya/internal/pressure"
 	"github.com/project-kikkuli/yamnaya/internal/proc"
 	"github.com/project-kikkuli/yamnaya/internal/slot"
 )
 
-func TestAHungAgentReachesItsManagerOnceAndStopsCountingAsMovement(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		doing    time.Duration
-		crew     time.Duration
-		woke     time.Duration
-		wantHung bool
-	}{
-		{"last tool call long ago", -20 * time.Minute, 0, 0, true},
-		{"a long tool call", -9 * time.Minute, 0, 0, false},
-		{"a subagent still working", -40 * time.Minute, -2 * time.Minute, 0, false},
-		{"silent mostly while the host slept", -40 * time.Minute, 0, -5 * time.Minute, false},
-		{"silent long after the host woke", -40 * time.Minute, 0, -16 * time.Minute, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
+func TestElapsedSilenceNeverWakesOrRestartsAgents(t *testing.T) {
+	for _, status := range []Status{Busy, Waiting, Idle} {
+		t.Run(status.String(), func(t *testing.T) {
 			w := newOrgWorld(t)
 			g, m := w.goal(t, "make the importer handle CSV", "/repo/august")
 			w.spawn("agent", m.Session)
-			w.clock = w.clock.Add(time.Hour)
-			if c.woke != 0 {
-				w.core.Woke = w.clock.Add(c.woke)
+			at := w.clock
+			for _, id := range []string{m.Session, "agent"} {
+				w.set(id, func(s *Session) {
+					s.Status, s.Since = status, at
+					s.Doing = Action{Tool: "Bash", Detail: "go test ./...", At: at}
+				})
 			}
-			w.set("agent", func(s *Session) {
-				s.Status, s.Since = Busy, w.clock.Add(-45*time.Minute)
-				s.Doing = Action{Tool: "Bash", Detail: "go test ./...", At: w.clock.Add(c.doing)}
-				if c.crew != 0 {
-					s.Crew = []Member{{ID: "sub", Status: Busy, Last: w.clock.Add(c.crew)}}
+			for range 4 {
+				w.clock = w.clock.Add(24 * time.Hour)
+				w.supervise(t)
+				w.dispatch(t)
+			}
+			if got := w.handedTo(m.Session); len(got) != 0 {
+				t.Fatalf("silence woke manager: %q", got)
+			}
+			if len(w.launches.starts) != 1 || len(w.launches.forgot) != 0 {
+				t.Fatalf("silence restarted manager: starts=%d stops=%v", len(w.launches.starts), w.launches.forgot)
+			}
+			goal, _ := w.core.Store.Goal(g.ID)
+			if goal.State != GoalActive || !goal.LastMovedAt.Equal(at) {
+				t.Fatalf("silence changed observed state: %+v", goal)
+			}
+			for _, kind := range w.kinds(t, g.ID) {
+				if kind == EventStuck || kind == EventAgentHung || kind == EventNudge {
+					t.Fatalf("silence created %s", kind)
 				}
-			})
-			w.loop(t, 3)
-			if err := w.core.DispatchActions(w.board(t)); err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, text := range w.handedTo(m.Session) {
-				if strings.Contains(text, "looks hung") {
-					got = append(got, text)
-				}
-			}
-			if c.wantHung != (len(got) == 1) || len(got) > 1 {
-				t.Fatalf("manager heard %q, want hung=%v once", got, c.wantHung)
-			}
-			if c.wantHung && !strings.Contains(got[0], "go test ./...") {
-				t.Fatalf("notice %q lacks what the agent last did", got[0])
-			}
-			moved, _ := w.core.Store.Goal(g.ID)
-			if c.wantHung == moved.LastMovedAt.Equal(w.clock) {
-				t.Fatalf("goal last moved %v at clock %v; a hung agent must not count as movement, a working one must", moved.LastMovedAt, w.clock)
 			}
 		})
 	}
@@ -67,7 +49,6 @@ func TestAHungAgentReachesItsManagerOnceAndStopsCountingAsMovement(t *testing.T)
 func TestAWakeLineKeepsItsUsefulEnd(t *testing.T) {
 	const pr = "https://github.com/august-innovations/august/pull/18854"
 	title := `"Arbiter: carry delivered charts' QA allergy changes on the next chart and verify the SP handoff" ` + pr
-	longCommand := "cat /tmp/claude-1000/-home-exedev-src-yamnaya-wt-goal17-relay-diag/29f19122-a266-4c45-b938-5f977a4182e0/tasks/bsh10a2wq.output | tail -12 | cut -c1-200; ym slot --status 2>&1 | grep -E yamnaya-test | cut -c1-125; git log --oneline -1"
 	const key = "august-wt-goal20-fix-stale-window-clear"
 	event := func(t *testing.T, w *orgWorld, goal, kind string) GoalEvent {
 		t.Helper()
@@ -97,18 +78,6 @@ func TestAWakeLineKeepsItsUsefulEnd(t *testing.T) {
 			w.loop(t, 3)
 			return eventLine(event(t, w, g.ID, EventAgentStopped), "")
 		}, "ym revive " + key + "."},
-		{"a hung agent's advice past a long command", func(t *testing.T) string {
-			w := newOrgWorld(t)
-			g, m := w.goal(t, "make the importer handle CSV", "/repo/august")
-			w.spawn("agent-with-a-long-id", m.Session)
-			w.clock = w.clock.Add(time.Hour)
-			w.set("agent-with-a-long-id", func(s *Session) {
-				s.Status, s.Since = Busy, w.clock.Add(-45*time.Minute)
-				s.Doing = Action{Tool: "Bash", Detail: longCommand, At: w.clock.Add(-45 * time.Minute)}
-			})
-			w.loop(t, 3)
-			return eventLine(event(t, w, g.ID, EventAgentHung), "")
-		}, "ym kill agent-wi --yes ends it"},
 		{"an unresolved count past a long title", func(t *testing.T) string {
 			for _, e := range prEvents(pr, title, "", PRStatus{State: "OPEN", Threads: 17}, true, time.Time{}) {
 				if e.Kind == EventReview {
@@ -143,63 +112,6 @@ func TestAWakeLineKeepsItsUsefulEnd(t *testing.T) {
 			line := tc.line(t)
 			if n := len([]rune(line)); n > lineMax-2 || !strings.Contains(line, tc.want) {
 				t.Fatalf("%d runes, want %q in it: %q", n, tc.want, line)
-			}
-		})
-	}
-}
-
-func TestAHungManagerIsEndedAndRelaunched(t *testing.T) {
-	for _, c := range []struct {
-		name         string
-		woke         time.Duration
-		paused       bool
-		resumed      time.Duration
-		wantRelaunch bool
-	}{
-		{"silent while awake", 0, false, 0, true},
-		{"silent mostly while the host slept", -2 * time.Minute, false, 0, false},
-		{"paused by the owner's throttle", 0, true, 0, false},
-		{"resumed by the owner's throttle just now", 0, false, -2 * time.Minute, false},
-		{"resumed by the owner's throttle long ago", 0, false, -16 * time.Minute, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			w := newOrgWorld(t)
-			_, m := w.goal(t, "make the importer handle CSV", "/repo/august")
-			w.core.Signal = func(pid int, _ syscall.Signal) error {
-				w.stop(w.claude.sessions[pid].ID)
-				return nil
-			}
-			w.clock = w.clock.Add(time.Hour)
-			if c.woke != 0 {
-				w.core.Woke = w.clock.Add(c.woke)
-			}
-			w.set(m.Session, func(s *Session) {
-				s.Status, s.Since = Busy, w.clock.Add(-30*time.Minute)
-				s.Doing = Action{Tool: "Bash", At: w.clock.Add(-20 * time.Minute)}
-			})
-			dir := t.TempDir()
-			w.core.ThrottleDir = func() (string, error) { return dir, nil }
-			var th pressure.Throttle
-			if c.paused {
-				th = pressure.Throttle{Since: w.clock.Add(-25 * time.Minute), Paused: []pressure.Paused{{PID: 1, Session: m.Session}}}
-			}
-			if c.resumed != 0 {
-				th.Ended = w.clock.Add(c.resumed)
-			}
-			if err := th.Save(dir); err != nil {
-				t.Fatal(err)
-			}
-			w.supervise(t)
-			o, err := w.core.LoadOrg()
-			if err != nil {
-				t.Fatal(err)
-			}
-			again := o.Managers[m.ID]
-			if relaunched := again.Session != m.Session && len(w.launches.starts) == 2; relaunched != c.wantRelaunch {
-				t.Fatalf("manager session %s -> %s after %d launches, want relaunch=%v", m.Session, again.Session, len(w.launches.starts), c.wantRelaunch)
-			}
-			if c.wantRelaunch && !strings.Contains(w.launches.starts[1].Prompt, "relaunched") {
-				t.Fatalf("relaunch prompt lacks the resume note:\n%s", w.launches.starts[1].Prompt)
 			}
 		})
 	}

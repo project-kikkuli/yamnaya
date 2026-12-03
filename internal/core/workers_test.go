@@ -24,7 +24,7 @@ func TestWorkersCountSubagentsOfTheManagerAndItsAgents(t *testing.T) {
 				Crew: []Member{{ID: "b1", Description: "lint", Status: Waiting, Last: ago(2 * time.Minute)}, {ID: "b2", Cut: true, Status: Busy}}}},
 			{Session: Session{ID: "w2", Status: Busy, Since: ago(time.Hour), Facts: Facts{Doing: Action{Tool: "Bash", At: ago(time.Hour)}}}},
 			{Session: Session{ID: "w3", Status: Idle, Facts: Facts{Result: "PR is green", ResultAt: ago(3 * time.Minute)}}},
-		}, 5, 2, []string{"busy", "idle", "hung", "busy", "waiting", "done", "done"}},
+		}, 5, 2, []string{"busy", "idle", "busy", "busy", "waiting", "done", "done"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

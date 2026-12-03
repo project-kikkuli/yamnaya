@@ -184,10 +184,12 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 		s, ok := b.Session(parts[1])
 		return ok && c.limited(b, s), nil
 	case EventRelayStalled:
-		return c.relayStallCurrent(e.Key)
+		return false, nil
 	case EventAgentAdrift:
 		return c.driftActionNeeded(b, e)
-	case EventAgentStopped, EventAgentHung, EventAgentOnboarding, EventResumeFailed:
+	case EventAgentHung:
+		return false, nil
+	case EventAgentStopped, EventAgentOnboarding, EventResumeFailed:
 		fields := strings.Fields(e.Payload)
 		if len(fields) < 2 {
 			return false, nil
@@ -200,8 +202,6 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 			switch e.Kind {
 			case EventAgentStopped, EventResumeFailed:
 				return false, nil
-			case EventAgentHung:
-				return s.Hung(c.now(), c.Woke), nil
 			case EventAgentOnboarding:
 				return s.Status == Onboarding, nil
 

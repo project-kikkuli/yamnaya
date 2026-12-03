@@ -79,8 +79,7 @@ type RemoteWaiting struct {
 // State is how the host stands for display: its session count, "checking", or why it cannot be reached.
 func (r RemoteBoard) State() string { return r.StateAt(time.Now()) }
 
-// SnapshotLate is how old a host's board may get before the board says its ym serve has fallen behind; that serve writes one
-// every few seconds.
+// SnapshotLate is when the display includes a snapshot's age.
 const SnapshotLate = 2 * time.Minute
 
 // Late reports whether the host answers with a board its ym serve took longer than SnapshotLate before now.
@@ -106,7 +105,7 @@ func (r RemoteBoard) StateAt(now time.Time) string {
 	case r.Err != nil && !r.At.IsZero():
 		return fmt.Sprintf("no answer (last good %s): %s", r.At.Local().Format(time.Kitchen), r.Err.Error())
 	case r.Err != nil:
-		return "unreachable: " + r.Err.Error()
+		return "contact failed: " + r.Err.Error()
 	case r.At.IsZero():
 		return "checking"
 	case r.Slow:
@@ -114,7 +113,7 @@ func (r RemoteBoard) StateAt(now time.Time) string {
 	case r.Stale:
 		return fmt.Sprintf("checking, last answered %s", r.At.Local().Format(time.Kitchen))
 	case r.Late(now):
-		return fmt.Sprintf("%d sessions, board %s old: its ym serve is behind", len(r.Sessions), Span(now.Sub(r.At)))
+		return fmt.Sprintf("%d sessions, snapshot %s old", len(r.Sessions), Span(now.Sub(r.At)))
 	}
 	return fmt.Sprintf("%d sessions", len(r.Sessions))
 }

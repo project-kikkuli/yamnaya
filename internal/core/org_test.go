@@ -399,14 +399,14 @@ func TestAManagerThatCannotLaunchBacksOffAndShowsOneStuckRow(t *testing.T) {
 	}
 }
 
-func TestQuietManagersShowStuckWithoutSpendingModelTurns(t *testing.T) {
+func TestQuietManagersStayActiveWithoutSpendingModelTurns(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		keepBusy  bool
 		askOwner  bool
 		wantStuck bool
 	}{
-		{name: "silent", wantStuck: true},
+		{name: "silent"},
 		{name: "agent working", keepBusy: true},
 		{name: "waiting on the owner", askOwner: true},
 	} {

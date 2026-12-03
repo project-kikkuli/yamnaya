@@ -540,6 +540,12 @@ func (c *Core) NotifyOwner() error {
 			errs = append(errs, err)
 			continue
 		}
+		if e.Kind == EventStuck && strings.HasPrefix(e.Payload, quietEvidence) {
+			if err := c.Store.markNotified(e.Seq, c.now()); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		if err := c.notify(fmt.Sprintf("ym: %s %s", g.Shown(), e.Kind), shortName(g.Ask)+": "+e.Payload); err != nil {
 			errs = append(errs, err)
 			continue

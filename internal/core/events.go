@@ -80,7 +80,7 @@ var chiefKinds = map[string]bool{
 var endingKinds = map[string]bool{EventGoalClosed: true, EventGoalArchived: true}
 
 // movementKinds are the events that show a goal moved whatever its manager's session did.
-var movementKinds = []string{EventPROpened, EventCIRed, EventCIGreen, EventPRReady, EventConflict, EventReview, EventMerged, EventClosed, EventSteered, EventAdopted, EventWorkResumed}
+var movementKinds = []string{EventPROpened, EventCIRed, EventCIGreen, EventPRReady, EventConflict, EventReview, EventMerged, EventClosed, EventSteered, EventAdopted, EventWorkResumed, EventFinished, EventUpdate, EventDone, EventVerified}
 
 // notifyKinds are the only events that also raise a desktop notification.
 var notifyKinds = map[string]bool{EventDone: true, EventStuck: true}

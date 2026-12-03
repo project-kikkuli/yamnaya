@@ -72,7 +72,7 @@ func TestRemoteSessionsJoinTheBoardUnderTheirHost(t *testing.T) {
 	if len(b.Waiting) != 1 || b.Waiting[0].Session.Key() != "remote-lead-0001" {
 		t.Errorf("waiting = %+v, want remote-lead-0001", b.Waiting)
 	}
-	if len(b.Remotes) != 2 || !strings.HasPrefix(b.Remotes[1].State(), "unreachable: ") {
+	if len(b.Remotes) != 2 || !strings.HasPrefix(b.Remotes[1].State(), "contact failed: ") {
 		t.Errorf("remotes = %+v", b.Remotes)
 	}
 }
