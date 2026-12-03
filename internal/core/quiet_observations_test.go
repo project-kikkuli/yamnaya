@@ -89,13 +89,12 @@ func TestLegacySyntheticMovementIsReplacedByAvailableEvidence(t *testing.T) {
 		t.Run(map[bool]string{false: "active", true: "done"}[ended], func(t *testing.T) {
 			w := newOrgWorld(t)
 			g, m := w.goal(t, "ship the importer", "/repo/august")
-			actual := w.clock
 			w.clock = w.clock.Add(time.Hour)
 			report, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "worker report: importer handles CSV", "report")
 			if err != nil {
 				t.Fatal(err)
 			}
-			actual = report.Created
+			actual := report.Created
 			// Keep the real event outside Recent to exercise the durable observation.
 			for range feedRecent + 2 {
 				if _, _, err := w.core.RecordGoalEvent(g.ID, EventNudge, "old quiet observation", ""); err != nil {
