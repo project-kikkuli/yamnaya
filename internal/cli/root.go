@@ -207,6 +207,8 @@ func NewRoot() *cobra.Command {
 		launchedCmd(with),
 		linkLaunchCmd(with), workReceiveCmd(with), workAuthorizeCmd(with),
 		adoptCmd(with),
+		moveCmd(routed),
+		arriveCmd(),
 		sendCmd(routed),
 		waitingCmd(withHosts),
 		sendHoldCmd(with),

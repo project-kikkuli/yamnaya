@@ -310,6 +310,9 @@ var nonPathChars = regexp.MustCompile(`[^A-Za-z0-9]`)
 
 func encodeCwd(cwd string) string { return nonPathChars.ReplaceAllString(cwd, "-") }
 
+// ProjectDir is where Claude Code under config root keeps the transcripts of sessions run in cwd.
+func ProjectDir(root, cwd string) string { return filepath.Join(root, "projects", encodeCwd(cwd)) }
+
 // Transcript is the path of session id's transcript, empty when Claude Code keeps none or it holds no turn to resume.
 func (a *Adapter) Transcript(id string) string {
 	if p := a.transcript("", id); p != "" && hasTurn(p) {

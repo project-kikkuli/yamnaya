@@ -61,6 +61,7 @@ var Commands = map[string]string{
 	"ym docs":             "Y",
 	"ym open":             "o",
 	"ym adopt":            "M",
+	"ym move":             "w",
 	"ym revive":           "E",
 	"ym send":             "s",
 	"ym waiting":          "enter",

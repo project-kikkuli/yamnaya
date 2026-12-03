@@ -819,7 +819,7 @@ func (l launcher) Launched() []core.Launched {
 	for _, rec := range all {
 		if rec.IsLanded() {
 			out = append(out, core.Launched{Key: rec.Key, Harness: rec.Harness, Profile: rec.Profile, Session: rec.Session, State: "landed", Path: rec.Worktree.Path, Landed: rec.Landed,
-				Killed: rec.Killed, Recovered: rec.Recovery.Bundle != "" || len(rec.Shelved) > 0})
+				Killed: rec.Killed, Recovered: rec.Recovery.Bundle != "" || len(rec.Shelved) > 0, MovedTo: rec.Moved})
 			continue
 		}
 		if !rec.Seen.IsZero() {
@@ -1336,6 +1336,9 @@ func (l launcher) Revive(key string) (string, error) {
 	rec, err := l.find(key)
 	if err != nil {
 		return l.remote(err, key, "revive")
+	}
+	if rec.Moved != "" && l.core != nil {
+		return l.core.RunRemote(rec.Moved, "revive", rec.Key)
 	}
 	return l.revive(rec)
 }

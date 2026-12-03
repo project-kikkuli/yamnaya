@@ -451,6 +451,9 @@ func (m Model) hints() string {
 	case modeWhy:
 		return "↑↓ section · ← collapse/parent · → expand/child · enter back · r reply · e escalate to you · J consolidate copy · V review document · g go ahead · a accept rec · l later · x dismiss · u unsnooze · o go to its session · O beside · y copy · esc back"
 	case modePick:
+		if m.moveHosts != nil {
+			return "↑↓ choose host · enter move there · esc cancel"
+		}
 		return "↑↓ choose · enter open · esc back"
 	case modeMerge:
 		return "↑↓ choose mission · enter merge into it · esc cancel"
@@ -1306,6 +1309,17 @@ func (m Model) whyView() string {
 
 func (m Model) pickView() string {
 	var b strings.Builder
+	if m.moveHosts != nil {
+		b.WriteString(pal.bold.Render(" Move "+core.Short(m.moveRef)+" to which host?") + pal.dim.Render(" It ends here once idle, its work kept, and resumes there.") + "\n\n")
+		for i, h := range m.moveHosts {
+			mark := "   "
+			if i == m.cursor2 {
+				mark = " > "
+			}
+			b.WriteString(mark + m.hostTag(h) + pal.dim.Render("  "+h) + "\n")
+		}
+		return b.String()
+	}
 	b.WriteString(pal.red.Render(" This session runs in more than one process. Pick one to open.") + "\n\n")
 	for i, t := range m.targets {
 		mark := "   "
@@ -1382,6 +1396,9 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
                 and mark what it said read; when ym cannot read its tmux, o says so and does nothing else
    M            move the selected idle session into ym: asks y/n, ends it in its terminal, resumes the
                 same conversation on ym's tmux with the same harness and login, then opens it
+   w            move the selected session to another host: pick one of the hosts ym remote knows; once idle it ends
+                here, its work bundled as K keeps it, and resumes there with its conversation, beside that host's
+                clone of its repository; E shows where it went, and enter there revives it on that host
    O            open the selected row's session in a new tmux pane beside ym, so the board stays in
                 view; needs ym running inside tmux
    x            dismiss the item with a reason; on a stuck goal, a merge, a review or a doc ask, clear it from the queue; on a done goal, clear it

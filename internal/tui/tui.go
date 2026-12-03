@@ -175,6 +175,9 @@ type Model struct {
 	filter   string
 	targets  []core.Target
 	cursor2  int
+	// moveRef is the session w moves, to one of moveHosts the pick chooses; nil moveHosts picks among targets.
+	moveRef   string
+	moveHosts []string
 	// beside opens the chosen target in a split next to ym instead of switching to it.
 	beside    bool
 	mergeSrc  string
@@ -865,7 +868,7 @@ func (m Model) selected() (row, bool) {
 	return rs[m.cursor], true
 }
 
-const rowScopedKeys = "oOrgxluemsSKzTpPvaf,."
+const rowScopedKeys = "oOrgxluemsSKzTpPvaf,.w"
 
 func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" {
@@ -1329,6 +1332,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.toggleOff(r)
 	case "M":
 		return m.moveIn(r)
+	case "w":
+		return m.moveOut(r)
 	case "T":
 		if s := m.sessionOf(r); s != nil {
 			live, to := *s, core.Other(s.Harness)
@@ -1931,21 +1936,54 @@ func (m Model) focus(t core.Target) tea.Cmd {
 }
 
 func (m Model) pickKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	n := len(m.targets)
+	if m.moveHosts != nil {
+		n = len(m.moveHosts)
+	}
 	switch k.String() {
 	case "esc", "q":
-		m.mode = m.back
+		m.mode, m.moveHosts = m.back, nil
 	case "up", "k":
 		if m.cursor2 > 0 {
 			m.cursor2--
 		}
 	case "down", "j":
-		if m.cursor2 < len(m.targets)-1 {
+		if m.cursor2 < n-1 {
 			m.cursor2++
 		}
 	case "enter":
 		m.mode = m.back
+		if m.moveHosts != nil {
+			host, ref := m.moveHosts[m.cursor2], m.moveRef
+			m.moveHosts = nil
+			mv := m.core.Launches.(core.Mover)
+			m.message = "moving " + core.Short(ref) + " to " + m.hostTag(host) + " once it sits idle…"
+			return m, m.do(func() (string, error) { return mv.Move(ref, host, nil) })
+		}
 		return m, m.focus(m.targets[m.cursor2])
 	}
+	return m, nil
+}
+
+// moveOut picks a remembered host to move the row's session to, with its conversation and work.
+func (m Model) moveOut(r row) (tea.Model, tea.Cmd) {
+	s := m.sessionOf(r)
+	if s == nil {
+		return m, nil
+	}
+	if _, ok := m.core.Launches.(core.Mover); !ok || s.Remote != "" {
+		m.message = core.Short(s.Key()) + " runs on " + m.hostTag(s.Remote) + "; w moves a session of this host"
+		return m, nil
+	}
+	var hosts []string
+	if m.core.Remotes != nil {
+		hosts = m.core.Remotes.Hosts()
+	}
+	if len(hosts) == 0 {
+		m.message = "no host to move to; ym remote <host> adds one"
+		return m, nil
+	}
+	m.moveRef, m.moveHosts, m.back, m.mode, m.cursor2 = sessionKey(*s), hosts, m.mode, modePick, 0
 	return m, nil
 }
 

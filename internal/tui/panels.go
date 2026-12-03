@@ -833,6 +833,11 @@ func (m Model) launchRows() ([]prow, []pdo) {
 		if l.Recovered {
 			how += ", work bundled"
 		}
+		if l.MovedTo != "" {
+			ended = append(ended, prow{text: text + pad("moved to "+m.hostTag(l.MovedTo)+" "+l.Landed.Local().Format("Jan 2 3:04PM"), 30) + pal.dim.Render(" "+l.Path), key: key,
+				does: []pdo{revive(l.MovedTo, l.MovedTo, l.Key)}})
+			continue
+		}
 		ended = append(ended, prow{text: text + pad(how, 30) + pal.dim.Render(" "+l.Path) + m.switchTag(l.Switching), key: key, target: &panelTarget{ref: qual(host, shown), label: shown, host: host, harness: l.Harness, profile: l.Profile, cwd: l.Path, session: l.Session}, does: []pdo{revive(host, "", l.Key), {"B", "logins / switch", nil}}})
 	}
 	rows := []prow{{text: pal.bold.Render("running and exited")}}

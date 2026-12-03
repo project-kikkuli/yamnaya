@@ -58,6 +58,8 @@ type Record struct {
 	Killed time.Time `json:"killed,omitzero"`
 	// OwnStop says ym made Killed itself, to move the session: an owner's stop takes it back.
 	OwnStop bool `json:"own_stop,omitempty"`
+	// Moved names the host ym move resumed the session on; ym revive brings it back there, not here.
+	Moved string `json:"moved,omitempty"`
 	// Landed is when ym ended the session and removed its worktree; ym revive recreates both from Worktree and Head.
 	Landed time.Time `json:"landed,omitzero"`
 	// Recovery is the work ym kill bundled out of the worktree before removing it; ym revive puts it back.

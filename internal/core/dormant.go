@@ -63,6 +63,11 @@ type Launches interface {
 	Launched() []Launched
 }
 
+// Mover sends a session to another host ym remote reaches, with its conversation and the work in its worktree.
+type Mover interface {
+	Move(ref, host string, say func(string)) (string, error)
+}
+
 // Adoptable reports whether ym can move s onto its own server: it runs in a terminal ym does not own, a terminal app or the
 // owner's own tmux.
 func (l Live) Adoptable() bool { return l.Unadoptable() == "" }
@@ -140,6 +145,8 @@ type Launched struct {
 	Recovered bool
 	// Switching is the login switch still pending for it, shown here when the session has no live row.
 	Switching *Switching
+	// MovedTo is the host ym move resumed it on.
+	MovedTo string
 }
 
 func (l Launched) String() string {
