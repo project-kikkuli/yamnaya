@@ -50,87 +50,61 @@ func assertRecoveryPollIsReadOnly(t *testing.T, store *Store, poll func() error)
 	}
 }
 
-func TestOwnerRecoveryDispositionSurvivesPollingAndRetryReusesBatchNotice(t *testing.T) {
+func TestTransportRecoveryPreservesBatchWithoutCreatingOwnerWork(t *testing.T) {
 	for _, state := range []string{"blocked", "uncertain"} {
-		for _, disposition := range []string{ItemDismissed, ItemAnswered} {
-			t.Run(state+"/"+disposition, func(t *testing.T) {
-				w := newOrgWorld(t)
-				_, m := w.goal(t, "repair importer", "/repo/august")
-				calls := 0
-				failure := errors.New("native transport unavailable")
-				if state == "uncertain" {
-					failure = fmt.Errorf("missing native receipt: %w", ErrSubmissionUncertain)
-				}
-				w.core.BackgroundSend = func(Live, string) error { calls++; return failure }
-				for _, subject := range []string{"one", "two", "three"} {
-					if err := w.core.requestAction(w.board(t), m.Session, "directive", subject, "repair "+subject); err != nil {
-						t.Fatal(err)
-					}
-				}
-				dispatch := func() {
-					t.Helper()
-					if err := w.core.DispatchActions(w.board(t)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				dispatch()
-				actions, err := w.core.Store.Activations()
-				if err != nil || len(actions) != 3 {
-					t.Fatalf("actions %+v, %v", actions, err)
-				}
-				notice := actions[0].Attention
-				for _, a := range actions {
-					if a.State != state || a.Attention != notice || notice == 0 || a.AttentionAttempt != a.Attempt || a.Attempt != 1 {
-						t.Fatalf("batch recovery not coalesced: %+v", actions)
-					}
-				}
-				item, err := w.core.Store.Transition(fmt.Sprintf("#%d", notice), disposition, "owner inspected the failure")
-				if err != nil {
+		t.Run(state, func(t *testing.T) {
+			w := newOrgWorld(t)
+			_, m := w.goal(t, "repair importer", "/repo/august")
+			calls := 0
+			failure := errors.New("native transport unavailable")
+			if state == "uncertain" {
+				failure = fmt.Errorf("missing native receipt: %w", ErrSubmissionUncertain)
+			}
+			w.core.BackgroundSend = func(Live, string) error { calls++; return failure }
+			for _, subject := range []string{"one", "two", "three"} {
+				if err := w.core.requestAction(w.board(t), m.Session, "directive", subject, "repair "+subject); err != nil {
 					t.Fatal(err)
 				}
-				for range 3 {
-					dispatch()
-					for _, a := range actions {
-						if err := w.core.actionAttention(a, "different passive observation"); err != nil {
-							t.Fatal(err)
-						}
-					}
+			}
+			if err := w.core.DispatchActions(w.board(t)); err != nil {
+				t.Fatal(err)
+			}
+			actions, err := w.core.Store.Activations()
+			if err != nil || len(actions) != 3 {
+				t.Fatalf("actions %+v, %v", actions, err)
+			}
+			batch := actions[0].Batch
+			for _, a := range actions {
+				if a.State != state || a.Attention != 0 || a.Attempt != 1 || batch == "" || a.Batch != batch || a.Error != failure.Error() {
+					t.Fatalf("failure lost batch identity or created owner work: %+v", actions)
 				}
-				current, err := w.core.Store.Activations()
-				if err != nil {
-					t.Fatal(err)
+			}
+			board := w.board(t)
+			assertRecoveryPollIsReadOnly(t, w.core.Store, func() error { return w.core.DispatchActions(board) })
+			items, err := recoveryNoticesWithHistory(w.core.Store)
+			if err != nil || len(items) != 0 || calls != 1 {
+				t.Fatalf("passive checks created owner work or replayed submission: %+v calls %d %v", items, calls, err)
+			}
+			if err := w.core.RetryAction(actions[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.core.DispatchActions(w.board(t)); err != nil {
+				t.Fatal(err)
+			}
+			retried, err := w.core.Store.Activations()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range retried {
+				if a.State != state || a.Attention != 0 || a.Attempt != 2 {
+					t.Fatalf("retry lost batch association: %+v", retried)
 				}
-				assertRecoveryPollIsReadOnly(t, w.core.Store, func() error {
-					for _, a := range current {
-						if err := w.core.actionAttention(a, a.Error); err != nil {
-							return err
-						}
-					}
-					return nil
-				})
-				items, err := recoveryNoticesWithHistory(w.core.Store)
-				if err != nil || len(items) != 1 || items[0].Seq != notice || items[0].State != disposition || len(items[0].History) != len(item.History) || calls != 1 {
-					t.Fatalf("owner disposition lost: %+v, calls %d, %v", items, calls, err)
-				}
-				if err := w.core.RetryAction(actions[0].ID); err != nil {
-					t.Fatal(err)
-				}
-				dispatch()
-				items, err = recoveryNoticesWithHistory(w.core.Store)
-				if err != nil || len(items) != 1 || items[0].Seq != notice || items[0].State != ItemOpen || len(items[0].History) != len(item.History)+1 || calls != 2 {
-					t.Fatalf("retry replaced notice/history: %+v, calls %d, %v", items, calls, err)
-				}
-				retried, err := w.core.Store.Activations()
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, a := range retried {
-					if a.Attention != notice || a.AttentionAttempt != 2 || a.Attempt != 2 {
-						t.Fatalf("retry lost batch association: %+v", retried)
-					}
-				}
-			})
-		}
+			}
+			items, err = recoveryNoticesWithHistory(w.core.Store)
+			if err != nil || len(items) != 0 || calls != 2 {
+				t.Fatalf("explicit retry created generic owner work or duplicated send: %+v calls %d %v", items, calls, err)
+			}
+		})
 	}
 }
 
@@ -285,8 +259,8 @@ func TestHeldNativeReceiptSurvivesUncertainPollsWithoutMessagesOrWrites(t *testi
 		t.Fatal(err)
 	}
 	actions, err := w.core.Store.Activations()
-	if err != nil || len(actions) != 1 || actions[0].State != "uncertain" || actions[0].Error != held.Error() || actions[0].Attention == 0 {
-		t.Fatalf("native held receipt lost: %+v, %v", actions, err)
+	if err != nil || len(actions) != 1 || actions[0].State != "uncertain" || actions[0].Error != held.Error() || actions[0].Attention != 0 {
+		t.Fatalf("native held receipt lost or created owner work: %+v, %v", actions, err)
 	}
 	original := actions[0]
 	board := w.board(t)

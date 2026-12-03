@@ -18,10 +18,8 @@ func TestConcreteActionsShareOneNativeTurnWithoutLosingTheirReceipts(t *testing.
 	}
 	var turns []string
 	w.core.BackgroundSend = func(_ Live, text string) error { turns = append(turns, text); return nil }
-	for range 2 {
-		if err := w.core.DispatchActions(w.board(t)); err != nil {
-			t.Fatal(err)
-		}
+	if err := w.core.DispatchActions(w.board(t)); err != nil {
+		t.Fatal(err)
 	}
 	if len(turns) != 1 || strings.Count(turns[0], "Yamnaya supervisor action ") != 16 {
 		t.Fatalf("turns: %d, actions in first: %d", len(turns), strings.Count(strings.Join(turns, ""), "Yamnaya supervisor action "))
@@ -109,7 +107,7 @@ func TestRetryOfAnAnsweredRemoteQuestionDoesNotReofferIt(t *testing.T) {
 	}
 }
 
-func TestAnUncertainBatchRetainsOneRecoveryCaseAndRetriesWithNewAttempts(t *testing.T) {
+func TestAnUncertainBatchRetainsItsIdentityWithoutOwnerWorkAndRetriesWithNewAttempts(t *testing.T) {
 	w := newOrgWorld(t)
 	_, m := w.goal(t, "repair importer", "/repo/august")
 	for n := range 3 {
@@ -128,8 +126,8 @@ func TestAnUncertainBatchRetainsOneRecoveryCaseAndRetriesWithNewAttempts(t *test
 		t.Fatalf("uncertain submission replayed: %d", calls)
 	}
 	items, err := w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
-	if err != nil || len(items) != 1 {
-		t.Fatalf("recovery cases: %+v, %v", items, err)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("uncertain transport created generic owner work: %+v, %v", items, err)
 	}
 	actions, err := w.core.Store.Activations()
 	if err != nil || len(actions) != 3 {

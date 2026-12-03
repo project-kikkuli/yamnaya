@@ -91,15 +91,15 @@ func TestRejectedAndUncertainActionsNeedExplicitRecovery(t *testing.T) {
 					failed = a
 				}
 			}
-			if failed.ID == "" || failed.Attention == 0 {
-				t.Fatalf("recovery disappeared: %+v", actions)
+			if failed.ID == "" || failed.Attention != 0 {
+				t.Fatalf("failure evidence lost or raised generic owner work: %+v", actions)
 			}
 			if err := w.core.actionAttention(failed, "still unavailable"); err != nil {
 				t.Fatal(err)
 			}
 			items, err := w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
-			if err != nil || len(items) != 1 {
-				t.Fatalf("recovery inbox flooded: %v, %v", items, err)
+			if err != nil || len(items) != 0 {
+				t.Fatalf("transport failure became generic owner work: %v, %v", items, err)
 			}
 			if err := w.core.RetryAction(failed.ID); err != nil {
 				t.Fatal(err)
@@ -114,9 +114,9 @@ func TestRejectedAndUncertainActionsNeedExplicitRecovery(t *testing.T) {
 			if err := w.core.CompleteAction(failed.ID, m.Session, "fixed"); err != nil {
 				t.Fatal(err)
 			}
-			item, err := w.core.Store.Item(fmt.Sprintf("#%d", failed.Attention))
-			if err != nil || item.State != ItemDismissed {
-				t.Fatalf("recovery item remained after completion: %v, %v", item, err)
+			items, err = w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
+			if err != nil || len(items) != 0 {
+				t.Fatalf("completed recovery created owner work: %v, %v", items, err)
 			}
 		})
 	}
@@ -178,7 +178,11 @@ func TestInFlightSubmissionIsNotRetriedOrPrematurelyEscalated(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, _ = w.core.Store.Items(ItemFilter{States: []string{ItemOpen}})
-	if len(items) != 1 {
-		t.Fatal("abandoned claim did not remain visible for recovery")
+	if len(items) != 0 {
+		t.Fatal("an unconfirmed claim created generic owner work")
+	}
+	actions, err := w.core.Store.Activations()
+	if err != nil || len(actions) != 1 || actions[0].State != "claimed" || actions[0].Attempt != a.Attempt {
+		t.Fatalf("unconfirmed submission lost its identity: %+v, %v", actions, err)
 	}
 }

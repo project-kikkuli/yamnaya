@@ -227,7 +227,7 @@ func TestCourierDropKeepsUnknownAcceptanceVisibleAndExplicitRetryReoffersTheSame
 				t.Fatal(err)
 			}
 			var cases int
-			if err := f.b.core.Store.db.QueryRow(`SELECT count(*) FROM ym_items`).Scan(&cases); err != nil || cases != 1 {
+			if err := f.b.core.Store.db.QueryRow(`SELECT count(*) FROM ym_items`).Scan(&cases); err != nil || cases != 0 {
 				t.Fatalf("drop recovery case count %d: %v", cases, err)
 			}
 			if !accepted {
