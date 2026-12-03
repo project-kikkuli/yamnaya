@@ -230,3 +230,48 @@ func TestBlockedLaunchIsVisibleAndExplicitRetryPreservesIdentity(t *testing.T) {
 		t.Fatalf("resolved attention persists: %+v, %v", items, err)
 	}
 }
+
+func TestMovedLaunchStartsOnlyOnTheOtherHostForTheSameManager(t *testing.T) {
+	for _, state := range []string{"pending", "blocked"} {
+		t.Run(state, func(t *testing.T) {
+			f, _ := remoteWorkFleet(t)
+			g, m := f.a.goal(t, "work", "/repo/app")
+			f.a.core.LaunchAdmission = func(NewLaunch) error { return &LaunchDeferred{Reason: "memory pressure"} }
+			if _, err := f.a.core.StartNew(NewLaunch{Parent: m.Session, Repo: "/repo/app", Prompt: "implement exactly this", Session: "worker", Source: "queued-work"}); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := f.a.core.Store.PendingLaunches()
+			if err != nil || len(pending) != 1 {
+				t.Fatalf("pending %+v, %v", pending, err)
+			}
+			id := pending[0].ID
+			if state == "blocked" {
+				if _, err := f.a.core.Store.db.Exec(`UPDATE ym_pending_launches SET state='blocked' WHERE id=?`, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.a.core.MoveLaunch(id, "b"); err != nil {
+				t.Fatal(err)
+			}
+			syncWork(t, f)
+			f.a.core.LaunchAdmission = nil
+			if err := f.a.core.DrainLaunches(); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.a.launches.starts) != 1 || len(f.b.launches.starts) != 1 {
+				t.Fatalf("origin started %d, destination started %d", len(f.a.launches.starts)-1, len(f.b.launches.starts))
+			}
+			got := f.b.launches.starts[0]
+			if got.Session != "worker" || got.Assignment != id || strings.Contains(got.Prompt, "This work is assignment") || !strings.Contains(got.Prompt, "ym goal report "+id) || !strings.HasPrefix(got.Prompt, "implement exactly this") {
+				t.Fatalf("destination launch %+v", got)
+			}
+			assignments, err := f.a.core.Store.Assignments(g.ID)
+			if err != nil || len(assignments) != 1 || assignments[0].Session != "b/worker" || assignments[0].State != "outstanding" {
+				t.Fatalf("origin assignment %+v, %v", assignments, err)
+			}
+			if _, err := f.a.core.MoveLaunch(id, "b"); err == nil {
+				t.Fatal("a moved request moved again")
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -260,4 +261,64 @@ func (c *Core) RetryLaunch(id string) (string, error) {
 	}
 	st, err := c.startPendingLaunchLocked(id)
 	return st.Message, err
+}
+
+// MoveLaunch hands a queued or blocked request to host, keeping its session, assignment and manager, so it never starts here.
+func (c *Core) MoveLaunch(id, host string) (string, error) {
+	if host == "" || host == c.SelfName() {
+		return "", fmt.Errorf("launch %s already belongs to this host", id)
+	}
+	unlock, err := c.lockLaunchRequest(id)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	defer c.Store.invalidate()
+	var body, state string
+	var attention int64
+	if err := c.Store.db.QueryRow(`SELECT body,state,attention FROM ym_pending_launches WHERE id=?`, id).Scan(&body, &state, &attention); err != nil {
+		return "", err
+	}
+	if state != "pending" && state != "blocked" {
+		return "", fmt.Errorf("launch %s is %s, not queued", id, state)
+	}
+	var n NewLaunch
+	if err := json.Unmarshal([]byte(body), &n); err != nil {
+		return "", err
+	}
+	n.Host = host
+	var out string
+	if n.Assignment != "" {
+		n.Prompt, _, _ = strings.Cut(n.Prompt, "\n\nThis work is assignment "+n.Assignment+" ")
+		a, err := scanAssignment(c.Store.db.QueryRow(`SELECT `+assignmentCols+` FROM ym_assignments WHERE id=?`, n.Assignment))
+		if err != nil {
+			return "", err
+		}
+		if out, err = c.sendRemoteLaunch(host, n, a); err != nil {
+			return "", err
+		}
+	} else {
+		args := []string{"new", "--host", host, "--repo", c.RepoForHost(n.Repo), "--source", n.Source}
+		if n.Harness == "codex" {
+			args = append(args, "--codex")
+		}
+		if n.Slug != "" {
+			args = append(args, "--slug", n.Slug)
+		}
+		if out, err = c.RunOrRelay(host, append(args, "--", n.Prompt)...); err != nil {
+			return "", err
+		}
+	}
+	out = "moved to " + host + ": " + strings.TrimSpace(out)
+	if _, err := c.Store.db.Exec(`UPDATE ym_pending_launches SET state='started',reason='',result=? WHERE id=?`, out, id); err != nil {
+		return "", err
+	}
+	if attention != 0 {
+		if it, err := c.Store.Item(fmt.Sprintf("#%d", attention)); err == nil && (it.State == ItemOpen || it.State == ItemSnoozed) {
+			if _, err := c.Store.Transition(it.Key(), ItemDismissed, "launch moved to "+host); err != nil {
+				return out, err
+			}
+		}
+	}
+	return out, nil
 }

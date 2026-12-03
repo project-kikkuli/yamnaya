@@ -36,6 +36,21 @@ func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *co
 		fmt.Fprintln(cmd.OutOrStdout(), message)
 		return nil
 	})}
-	cmd.AddCommand(list, retry)
+	var host string
+	move := &cobra.Command{Use: "move <id> --host <host>", Short: "Start a queued or blocked request on another host instead, keeping its assignment and manager", Args: cobra.ExactArgs(1), RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+		to, err := e.core.Store.RouteHost(host)
+		if err != nil {
+			return err
+		}
+		message, err := e.core.MoveLaunch(args[0], to)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), message)
+		return nil
+	})}
+	move.Flags().StringVar(&host, "host", "", "host to start the request on, by name or nickname")
+	move.MarkFlagRequired("host")
+	cmd.AddCommand(list, retry, move)
 	return cmd
 }
