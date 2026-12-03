@@ -108,15 +108,20 @@ func (c *Core) itemSnapshot() (*ItemSnapshot, error) {
 }
 
 func (c *Core) itemSnapshots() (map[string]ItemSnapshot, error) {
-	snapshots, err := c.Store.itemSnapshots()
-	if err != nil {
-		return nil, err
-	}
 	local, err := c.itemSnapshot()
 	if err != nil {
 		return nil, err
 	}
-	snapshots[c.SelfName()] = *local
+	return c.withItemSnapshot(*local)
+}
+
+// withItemSnapshot is every other host's snapshot kept here, with local as this host's.
+func (c *Core) withItemSnapshot(local ItemSnapshot) (map[string]ItemSnapshot, error) {
+	snapshots, err := c.Store.itemSnapshots()
+	if err != nil {
+		return nil, err
+	}
+	snapshots[c.SelfName()] = local
 	return snapshots, nil
 }
 

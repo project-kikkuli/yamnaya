@@ -640,6 +640,18 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 			errs = append(errs, err)
 		}
 	}
+	// This host's own snapshot is built once a pass, and again only after relays acted on here may have changed it.
+	var local *ItemSnapshot
+	itemSnapshots := func() (map[string]ItemSnapshot, error) {
+		if local == nil {
+			snap, err := c.itemSnapshot()
+			if err != nil {
+				return nil, err
+			}
+			local = snap
+		}
+		return c.withItemSnapshot(*local)
+	}
 	for _, h := range hosts {
 		out, err := c.outgoing()
 		if err != nil {
@@ -657,7 +669,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 				peers = append(peers, p)
 			}
 		}
-		snapshots, err := c.itemSnapshots()
+		snapshots, err := itemSnapshots()
 		if err != nil {
 			return err
 		}
@@ -711,6 +723,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err != nil {
 			errs = append(errs, err)
 		}
+		local = nil
 		held := map[RelayRef]bool{}
 		for _, ref := range failed {
 			held[RelayRef{Origin: ref.Origin, OriginSeq: ref.OriginSeq}] = true
@@ -721,7 +734,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 				ack = append(ack, r.Seq)
 			}
 		}
-		snapshots, err = c.itemSnapshots()
+		snapshots, err = itemSnapshots()
 		if err != nil {
 			return err
 		}
