@@ -182,7 +182,7 @@ func TestInFlightSubmissionIsNotRetriedOrPrematurelyEscalated(t *testing.T) {
 		t.Fatal("an unconfirmed claim created generic owner work")
 	}
 	actions, err := w.core.Store.Activations()
-	if err != nil || len(actions) != 1 || actions[0].State != "claimed" || actions[0].Attempt != a.Attempt {
+	if err != nil || len(actions) != 1 || actions[0].State != "uncertain" || actions[0].Attempt != a.Attempt {
 		t.Fatalf("unconfirmed submission lost its identity: %+v, %v", actions, err)
 	}
 }
