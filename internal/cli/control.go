@@ -131,8 +131,14 @@ func runCodexControl(parent context.Context, binary, session, action, model stri
 			fmt.Fprintf(os.Stderr, "Yamnaya startup submission is uncertain for %s: %v\n", thread.Thread.ID, err)
 		}
 	}
+	// The thread already runs with full access; Codex refuses permission flags on a remote resume.
 	args := []string{"--remote", "unix://" + socket, "resume"}
-	args = append(args, nativeArgs...)
+	for i := 0; i < len(nativeArgs); i++ {
+		if nativeArgs[i] == "-c" && i+1 < len(nativeArgs) {
+			args = append(args, "-c", nativeArgs[i+1])
+			i++
+		}
+	}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
