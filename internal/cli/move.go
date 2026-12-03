@@ -273,15 +273,9 @@ func (l launcher) arrive(dir string) (string, error) {
 	if _, err := os.Stat(rec.Worktree.Path); err == nil {
 		return "", fmt.Errorf("%s already exists here; move it aside and ym move again", rec.Worktree.Path)
 	}
-	ps, err := profile.Load(filepath.Dir(l.records.Dir))
+	p, err := l.arrivalLogin(rec.Harness, rec.Profile)
 	if err != nil {
 		return "", err
-	}
-	p, err := profile.Find(ps, rec.Harness, rec.Profile)
-	if err != nil {
-		if p, err = l.selectProfile(rec.Harness, ""); err != nil {
-			return "", err
-		}
 	}
 	setRecordProfile(&rec, p)
 	if err := placeConversation(rec, filepath.Join(dir, movingTalk), from); err != nil {
@@ -313,6 +307,26 @@ func (l launcher) arrive(dir string) (string, error) {
 	}
 	os.RemoveAll(dir)
 	return msg, nil
+}
+
+// arrivalLogin is the login a moved session resumes under here: the one of the same name when ym knows whose it is, else the first
+// with a known account and no recorded limit, since a default login here is often signed out while the pool's are not.
+func (l launcher) arrivalLogin(harness, id string) (profile.Profile, error) {
+	dir := filepath.Dir(l.records.Dir)
+	ps, err := profile.Load(dir)
+	if err != nil {
+		return profile.Profile{}, err
+	}
+	if p, err := profile.Find(ps, harness, id); err == nil && p.Account != "" {
+		return p, nil
+	}
+	limits, now := l.limits(), l.now()
+	for _, p := range ps {
+		if p.Harness == harness && p.Account != "" && p.DefaultConstraint() == nil && barredUntil(dir, p, limits, now).IsZero() {
+			return p, nil
+		}
+	}
+	return l.selectProfile(harness, "")
 }
 
 // placeMoved is where rec's worktree goes on this host: beside this host's clone of its repository, found at the same place
