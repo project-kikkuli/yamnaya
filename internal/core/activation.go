@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS ym_activations (
  id TEXT PRIMARY KEY, recipient TEXT NOT NULL, session TEXT NOT NULL,
  kind TEXT NOT NULL, subject TEXT NOT NULL, payload TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL,
- dispatched TEXT, target_session TEXT NOT NULL DEFAULT '',
+ dispatched TEXT, delivered_at TEXT, acknowledged_at TEXT, target_session TEXT NOT NULL DEFAULT '',
  error TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
  attention INTEGER NOT NULL DEFAULT 0, attention_attempt INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, batch TEXT NOT NULL DEFAULT ''
 );
@@ -29,7 +29,7 @@ type Activation struct {
 	Batch                                                 string
 	Attempt, AttentionAttempt                             int
 	ID, Recipient, Session, Kind, Subject, Payload, State string
-	Created, Dispatched                                   time.Time
+	Created, Dispatched, DeliveredAt, AcknowledgedAt      time.Time
 	TargetSession, Error, Result                          string
 	Attention                                             int64
 }
@@ -41,12 +41,8 @@ func activationID(recipient, kind, subject string) string {
 
 func (s *Store) Activations() ([]Activation, error) { return s.activations("") }
 
-func (s *Store) activeActivations() ([]Activation, error) {
-	return s.activations(" WHERE state IN ('pending','claimed','sent','blocked','uncertain','transferred')")
-}
-
 func (s *Store) activations(where string) ([]Activation, error) {
-	rows, err := s.db.Query(`SELECT id,recipient,session,kind,subject,payload,state,created,dispatched,target_session,error,result,attention,attempt,batch,attention_attempt FROM ym_activations` + where + ` ORDER BY created,id`)
+	rows, err := s.db.Query(`SELECT id,recipient,session,kind,subject,payload,state,created,dispatched,target_session,error,result,attention,attempt,batch,attention_attempt,delivered_at,acknowledged_at FROM ym_activations` + where + ` ORDER BY created,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +51,12 @@ func (s *Store) activations(where string) ([]Activation, error) {
 	for rows.Next() {
 		var a Activation
 		var created sql.NullString
-		var dispatched sql.NullString
-		if err := rows.Scan(&a.ID, &a.Recipient, &a.Session, &a.Kind, &a.Subject, &a.Payload, &a.State, &created, &dispatched, &a.TargetSession, &a.Error, &a.Result, &a.Attention, &a.Attempt, &a.Batch, &a.AttentionAttempt); err != nil {
+		var dispatched, delivered, acknowledged sql.NullString
+		if err := rows.Scan(&a.ID, &a.Recipient, &a.Session, &a.Kind, &a.Subject, &a.Payload, &a.State, &created, &dispatched, &a.TargetSession, &a.Error, &a.Result, &a.Attention, &a.Attempt, &a.Batch, &a.AttentionAttempt, &delivered, &acknowledged); err != nil {
 			return nil, err
 		}
 		a.Created, a.Dispatched = parseTime(created), parseTime(dispatched)
+		a.DeliveredAt, a.AcknowledgedAt = parseTime(delivered), parseTime(acknowledged)
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -174,6 +171,18 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 			}
 		}
 		return !strings.HasPrefix(e.Payload, "assignment "), nil
+	case EventDeliveryFailed:
+		parts := strings.SplitN(e.Key, "/", 3)
+		if len(parts) != 3 {
+			return false, nil
+		}
+		var state, why string
+		var attempt int
+		err := c.Store.db.QueryRow(`SELECT state,error,attempt FROM ym_activations WHERE id=?`, parts[0]).Scan(&state, &why, &attempt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && state == "blocked" && strconv.Itoa(attempt) == parts[1] && why == parts[2], err
 	case EventAgentSwollen:
 		return c.swollenActionNeeded(b, e)
 	case EventAgentLimited:
@@ -229,6 +238,16 @@ func (c *Core) eventActionNeeded(b Board, o Org, e GoalEvent) (bool, error) {
 }
 
 func (c *Core) actionNeeded(b Board, o Org, a Activation) (bool, error) {
+	if m, ok := o.Managers[a.Recipient]; ok {
+		if g, exists := o.Goals[m.GoalID]; exists && g.Ended() {
+			return false, nil
+		}
+	}
+	if m, ok := o.ManagerOf(a.TargetSession); ok {
+		if g, exists := o.Goals[m.GoalID]; exists && g.Ended() {
+			return false, nil
+		}
+	}
 	imported, err := c.importedActivation(a.ID)
 	if err != nil || imported {
 		return imported, err
@@ -303,47 +322,80 @@ func (c *Core) actionNeeded(b Board, o Org, a Activation) (bool, error) {
 }
 
 func (c *Core) actionAttention(a Activation, why string) error {
-	tx, err := c.Store.db.Begin()
+	var state string
+	if err := c.Store.db.QueryRow(`SELECT state,attempt,attention_attempt,recipient,kind,subject,error FROM ym_activations WHERE id=?`, a.ID).Scan(&state, &a.Attempt, &a.AttentionAttempt, &a.Recipient, &a.Kind, &a.Subject, &a.Error); err != nil {
+		return err
+	}
+	if state != "blocked" || a.Kind == "delivery-failure" || a.AttentionAttempt == a.Attempt {
+		return nil
+	}
+	if a.Kind == "event" {
+		seq, err := strconv.ParseInt(a.Subject, 10, 64)
+		if err != nil {
+			return err
+		}
+		event, err := c.Store.GoalEvent(seq)
+		if err != nil {
+			return err
+		}
+		if event.Kind == EventDeliveryFailed {
+			return nil
+		}
+	}
+	o, err := c.LoadOrg()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err = tx.QueryRow(`SELECT attention,attempt,attention_attempt,recipient,error FROM ym_activations WHERE id=?`, a.ID).Scan(&a.Attention, &a.Attempt, &a.AttentionAttempt, &a.Recipient, &a.Error); err != nil {
-		return err
+	m, ok := o.Managers[a.Recipient]
+	if !ok {
+		m, ok = o.Managed(a.Session, nil)
 	}
-	if a.Attention != 0 && a.AttentionAttempt == a.Attempt && a.Error == why {
+	if !ok || m.ParentID == "" {
 		return nil
 	}
-	attention := a.Attention
-	if attention != 0 {
-		if a.AttentionAttempt != a.Attempt {
-			if err = reopenRecoveryAttentionIn(tx, attention, why); err != nil {
-				return err
-			}
+	parent, ok := o.Managers[m.ParentID]
+	if !ok || !o.Active(parent) {
+		return nil
+	}
+	inbox := parent.ID
+	if parent.GoalID != "" {
+		inbox = parent.GoalID
+	}
+	key := a.ID + "/" + strconv.Itoa(a.Attempt) + "/" + why
+	_, _, err = c.RecordGoalEvent(inbox, EventDeliveryFailed, "Supervisor delivery to "+m.Shown()+" failed: "+why+". Inspect the original action with ym action show "+a.ID+"; it has not been resubmitted.", key)
+	if err != nil {
+		return err
+	}
+	_, err = c.Store.db.Exec(`UPDATE ym_activations SET attention_attempt=attempt WHERE id=? AND state='blocked' AND attempt=?`, a.ID, a.Attempt)
+	return err
+}
+
+// retireControlNotices removes generic internal recovery chores while preserving their diagnostic action records.
+func (c *Core) retireControlNotices() error {
+	rows, err := c.Store.db.Query(`SELECT seq FROM ym_items WHERE seq IN (SELECT attention FROM ym_activations WHERE attention<>0) AND session='ym' AND recipient='' AND do_line='Recover supervisor control' AND state IN ('open','snoozed')`)
+	if err != nil {
+		return err
+	}
+	var seqs []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			rows.Close()
+			return err
 		}
-	} else {
-		err = tx.QueryRow(`SELECT x.attention FROM ym_activations x JOIN ym_items i ON i.seq=x.attention WHERE x.recipient=? AND i.state IN ('open','snoozed') ORDER BY x.created LIMIT 1`, a.Recipient).Scan(&attention)
-		if errors.Is(err, sql.ErrNoRows) {
-			it, addErr := addItemIn(tx, Item{Kind: KindChore, Session: "ym", Recipient: Owner,
-				Question: "Supervisor control needs recovery for " + a.Recipient + ": " + why,
-				Rec:      "Open Y on the board to inspect supervisor recovery and the original request, then explicitly retry after checking the connection and prior effects. CLI: ym action list; ym action retry <id>.",
-				DoLine:   "Recover supervisor control", Impact: ImpactAgents,
-				Evidence: []string{"ym action list", "ym action show " + a.ID}})
-			if addErr != nil {
-				return addErr
-			}
-			attention = it.Seq
-		} else if err != nil {
+		seqs = append(seqs, seq)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, seq := range seqs {
+		if _, err := c.Store.Transition(fmt.Sprintf("#%d", seq), ItemDismissed, "delivery status stays in supervisor control"); err != nil && !errors.Is(err, ErrFinal) {
 			return err
 		}
 	}
-	if _, err = tx.Exec(`UPDATE ym_activations SET attention=?,attention_attempt=attempt,error=? WHERE id=?`, attention, why, a.ID); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err == nil {
-		c.Store.invalidate()
-	}
-	return err
+	return nil
 }
 
 func reopenRecoveryAttentionIn(tx *sql.Tx, seq int64, why string) error {
@@ -396,7 +448,7 @@ func (c *Core) finishActivation(a Activation, state, result string) error {
 			return errors.New("supervisor action changed before completion")
 		}
 	}
-	if _, err = tx.Exec(`UPDATE ym_activations SET state=?,result=?,error='' WHERE id=? AND state NOT IN ('done','superseded')`, state, result, a.ID); err != nil {
+	if _, err = tx.Exec(`UPDATE ym_activations SET state=?,result=?,error='',acknowledged_at=coalesce(acknowledged_at,?) WHERE id=? AND state NOT IN ('done','superseded')`, state, result, stamp(a.AcknowledgedAt), a.ID); err != nil {
 		return err
 	}
 	if state == "done" && a.Kind == "answer" {
@@ -445,7 +497,10 @@ func settleActivationAttentionIn(tx *sql.Tx, a Activation, at time.Time) error {
 }
 
 func (c *Core) DispatchActions(b Board) error {
-	actions, err := c.Store.activeActivations()
+	if err := c.retireControlNotices(); err != nil {
+		return err
+	}
+	actions, err := c.Store.Activations()
 	if err != nil {
 		return err
 	}
@@ -453,9 +508,33 @@ func (c *Core) DispatchActions(b Board) error {
 	if err != nil {
 		return err
 	}
+	for i, a := range actions {
+		if a.State != "claimed" || c.now().Sub(a.Dispatched) < time.Minute {
+			continue
+		}
+		tx, err := c.Store.db.Begin()
+		if err != nil {
+			return err
+		}
+		why := "dispatch ended without a recorded delivery receipt; prior effects are unknown"
+		result, err := tx.Exec(`UPDATE ym_activations SET state='uncertain',error=? WHERE id=? AND state='claimed' AND attempt=?`, why, a.ID, a.Attempt)
+		if err == nil {
+			if count, _ := result.RowsAffected(); count > 0 {
+				err = c.activationReceiptIn(tx, a, "uncertain", why)
+			}
+		}
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		actions[i].State, actions[i].Error = "uncertain", why
+	}
 	used := map[string]bool{}
 	for _, a := range actions {
-		if a.State == "sent" || a.State == "claimed" || a.State == "uncertain" || a.State == "blocked" {
+		if a.State == "claimed" {
 			used[a.TargetSession] = true
 		}
 	}
@@ -482,7 +561,7 @@ func (c *Core) DispatchActions(b Board) error {
 		session := c.carrier(o, a.Session)
 		if m, ok := o.Managers[a.Recipient]; ok {
 			if !o.Active(m) {
-				if err := c.actionAttention(a, "responsible supervisor is no longer active"); err != nil {
+				if err := c.finishActivation(a, "superseded", "responsible supervisor is no longer active"); err != nil {
 					return err
 				}
 				continue
@@ -519,16 +598,14 @@ func (c *Core) DispatchActions(b Board) error {
 		}
 		if a.State == "sent" || a.State == "blocked" {
 			if a.TargetSession == session {
-				used[session] = true
 				if a.State == "blocked" {
 					if err := c.actionAttention(a, a.Error); err != nil {
 						return err
 					}
-				} else if live, ok := c.reach(b, session); ok && live.Status == Idle && live.ResultAt.After(a.Dispatched) {
-					if err := c.actionAttention(a, "supervisor ended its turn without resolving or acknowledging the requested action"); err != nil {
-						return err
-					}
 				}
+				continue
+			}
+			if a.State == "sent" {
 				continue
 			}
 			_, err = c.Store.db.Exec(`UPDATE ym_activations SET state='pending' WHERE id=? AND state IN ('sent','blocked')`, a.ID)
@@ -581,6 +658,7 @@ func (c *Core) CompleteAction(id, session, result string) error {
 				}
 			}
 		}
+		a.AcknowledgedAt = c.now()
 		return c.finishActivation(a, "done", result)
 	}
 	return ErrNotFound
@@ -642,6 +720,6 @@ func retryActivationIn(tx *sql.Tx, id string) error {
 	if state != "blocked" && state != "uncertain" && state != "claimed" {
 		return errors.New("action is not awaiting recovery")
 	}
-	_, err := tx.Exec(`UPDATE ym_activations SET state='pending',error='' WHERE (id=? OR (?<>'' AND batch=?)) AND state IN ('blocked','uncertain','claimed')`, id, batch, batch)
+	_, err := tx.Exec(`UPDATE ym_activations SET state='pending',error='',delivered_at=NULL,acknowledged_at=NULL WHERE (id=? OR (?<>'' AND batch=?)) AND state IN ('blocked','uncertain','claimed')`, id, batch, batch)
 	return err
 }

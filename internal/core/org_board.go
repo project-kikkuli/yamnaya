@@ -30,12 +30,13 @@ var standRank = map[string]int{StandDone: 0, StandKilled: 0, StandVerifying: 1, 
 
 // Node is a manager or chief on the board: its goal, its live session, the agents it runs, and the reports below a chief.
 type Node struct {
-	Manager          Manager
-	Goal             *Goal
-	Live             *Live
-	Verifiers        []Live
-	DormantVerifiers []Dormant
-	Agents           []Live
+	WakeAttemptedAt, WakeDeliveredAt, WakeAcknowledgedAt time.Time
+	Manager                                              Manager
+	Goal                                                 *Goal
+	Live                                                 *Live
+	Verifiers                                            []Live
+	DormantVerifiers                                     []Dormant
+	Agents                                               []Live
 	// Workers are the agents and subagents working for the goal, as they stand now.
 	Workers  []Worker
 	Children []Node
@@ -173,6 +174,26 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 	if err != nil {
 		return err
 	}
+	actions, err := c.Store.Activations()
+	if err != nil {
+		return err
+	}
+	attempted, delivered, acknowledged := map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	for _, a := range actions {
+		manager := a.Recipient
+		if m, ok := o.ManagerOf(a.TargetSession); ok {
+			manager = m.ID
+		}
+		if a.Dispatched.After(attempted[manager]) {
+			attempted[manager] = a.Dispatched
+		}
+		if a.DeliveredAt.After(delivered[manager]) {
+			delivered[manager] = a.DeliveredAt
+		}
+		if a.AcknowledgedAt.After(acknowledged[manager]) {
+			acknowledged[manager] = a.AcknowledgedAt
+		}
+	}
 	ordered := o.Ordered()
 	shown := map[string]bool{}
 	reports := map[string][]Manager{}
@@ -186,7 +207,7 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 	var build func(Manager, map[string]bool) Node
 	build = func(m Manager, seen map[string]bool) Node {
 		seen[m.ID] = true
-		n := Node{Manager: m, Agents: agents[m.ID], Verifiers: verifiers[m.GoalID], DormantVerifiers: dormantVerifiers[m.GoalID], Fresh: fresh[m.ID], Off: managerOff(off, o, b.parents, m)}
+		n := Node{WakeAttemptedAt: attempted[m.ID], WakeDeliveredAt: delivered[m.ID], WakeAcknowledgedAt: acknowledged[m.ID], Manager: m, Agents: agents[m.ID], Verifiers: verifiers[m.GoalID], DormantVerifiers: dormantVerifiers[m.GoalID], Fresh: fresh[m.ID], Off: managerOff(off, o, b.parents, m)}
 		if st, ok := steers[m.ID]; ok {
 			n.Steer = &st
 		}

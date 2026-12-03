@@ -103,8 +103,8 @@ func TestRealClaudePeerTransportWithSimulatedModel(t *testing.T) {
 			sendErr := a.Message(target, action, false)
 			switch policy {
 			case "accept":
-				if !errors.Is(sendErr, core.ErrSubmissionUncertain) {
-					t.Fatalf("accepted peer delivery must await action acknowledgement: %v", sendErr)
+				if sendErr != nil {
+					t.Fatalf("native delivered receipt is not an action acknowledgement failure: %v", sendErr)
 				}
 				native.waitResult(t, ctx)
 				if got := model.count(); got != before+1 {

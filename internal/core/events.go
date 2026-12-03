@@ -10,10 +10,11 @@ import (
 
 // Goal event kinds, recorded by ym serve without a model, by a manager's ym goal update, and by verification.
 const (
-	EventFinished    = "agent-finished"
-	EventWorkResumed = "work-resumed"
-	EventAsked       = "asked"
-	EventPROpened    = "pr-opened"
+	EventFinished       = "agent-finished"
+	EventDeliveryFailed = "delivery-failed"
+	EventWorkResumed    = "work-resumed"
+	EventAsked          = "asked"
+	EventPROpened       = "pr-opened"
 	// EventPRTouched is a goal's agent working on someone else's pull request: context in the feed, never the goal's to land.
 	EventPRTouched = "pr-touched"
 	// EventPRDropped unties a pull request from the goal for good.
@@ -71,7 +72,7 @@ var ownerKinds = map[string]bool{
 var chiefKinds = map[string]bool{
 	EventPROpened: true, EventCIRed: true, EventCIGreen: true, EventPRReady: true, EventReview: true, EventMerged: true, EventClosed: true, EventConflict: true,
 	EventStuck: true, EventDone: true, EventVerifying: true, EventVerified: true, EventFailedVerify: true, EventUpdate: true,
-	EventAgentStopped: true, EventAgentHung: true, EventAgentAdrift: true, EventAgentSwollen: true, EventAgentOnboarding: true, EventResumed: true, EventResumeFailed: true,
+	EventDeliveryFailed: true, EventAgentStopped: true, EventAgentHung: true, EventAgentAdrift: true, EventAgentSwollen: true, EventAgentOnboarding: true, EventResumed: true, EventResumeFailed: true,
 	EventSteered: true, EventAdopted: true, EventWorkResumed: true, EventRelayed: true, EventRelayFailed: true, EventRelayStalled: true, EventRelayBack: true, EventAgentLimited: true,
 	EventGoalClosed: true, EventGoalReopened: true, EventGoalArchived: true,
 }

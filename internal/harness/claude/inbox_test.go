@@ -144,19 +144,19 @@ func TestMessageGoesThroughTheSessionSocketAndCountsOnlyOnACleanClose(t *testing
 		mode     string
 		ok       bool
 	}{
-		{"session reads and closes", "close", 1, oldID, false, true, "auto", true},
-		{"no auth key published", "close", 1, oldID, false, false, "default", true},
+		{"close without receipt stays uncertain", "close", 1, oldID, false, true, "auto", false},
+		{"no auth key published", "delivered", 1, oldID, false, false, "default", true},
 		{"session answers in an unknown protocol", "talk", 1, oldID, false, true, "auto", false},
 		{"session never closes", "hang", 1, oldID, false, true, "auto", false},
 		{"socket gone", "close", 1, oldID, true, true, "auto", false},
 		{"newer protocol", "close", 2, oldID, false, true, "auto", false},
 		{"pid now runs another session", "close", 1, midID, false, true, "auto", false},
-		{"session bypasses prompts", "close", 1, oldID, false, true, "bypassPermissions", true},
+		{"session bypasses prompts", "delivered", 1, oldID, false, true, "bypassPermissions", true},
 		{"session plans and may bypass prompts", "close", 1, oldID, false, true, "plan", false},
 		{"session reports it held the message", "held", 1, oldID, false, true, "auto", false},
 		{"session reports it dropped the message", "dropped", 1, oldID, false, true, "auto", false},
 		{"session reports it delivered the message", "delivered", 1, oldID, false, true, "auto", true},
-		{"session holds some other sender's message", "another message held", 1, oldID, false, true, "auto", true},
+		{"another sender receipt does not prove delivery", "another message held", 1, oldID, false, true, "auto", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -406,7 +406,7 @@ func TestBodyEscapesWhatClaudeReadsAsTheEnvelopeClosing(t *testing.T) {
 	}
 }
 
-func TestAutomatedPeerDeliveryPreservesProvenanceAndRequiresNativeActionAcknowledgement(t *testing.T) {
+func TestAutomatedPeerDeliveryDistinguishesNativeReceiptFromActionAcknowledgement(t *testing.T) {
 	for _, mode := range []string{"auto", "bypassPermissions", "default", "plan"} {
 		for _, reply := range []string{"close", "delivered", "held", "refused", "expired", "dropped", "another message held", "unknown", "talk", "hang"} {
 			t.Run(mode+"/"+reply, func(t *testing.T) {
@@ -421,7 +421,7 @@ func TestAutomatedPeerDeliveryPreservesProvenanceAndRequiresNativeActionAcknowle
 				a := &Adapter{Dir: dir, SendTimeout: 100 * time.Millisecond, ReceiptWait: 50 * time.Millisecond}
 				err := a.Message(core.Session{Harness: Name, ID: oldID, PID: 7}, text, false)
 				definite := reply == "refused" || reply == "expired" || reply == "dropped"
-				if err == nil || errors.Is(err, core.ErrSubmissionUncertain) == definite {
+				if (err == nil) != (reply == "delivered") || (err != nil && errors.Is(err, core.ErrSubmissionUncertain) == definite) {
 					t.Fatalf("peer delivery acceptance was invented or native rejection lost: %v", err)
 				}
 				if errors.Is(err, core.ErrPendingApproval) != (reply == "held") {

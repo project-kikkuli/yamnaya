@@ -136,7 +136,7 @@ func (a *Adapter) Message(s core.Session, text string, owner bool) error {
 			}
 			return fmt.Errorf("%w: %w", core.ErrSubmissionUncertain, err)
 		}
-		return fmt.Errorf("%w: native Claude peer delivery awaits the receiving session's action acknowledgement", core.ErrSubmissionUncertain)
+		return nil
 	}
 	return err
 }
@@ -174,7 +174,7 @@ func awaitReceipt(ln *net.UnixListener, id string, wait time.Duration) error {
 		conn, err := ln.Accept()
 		if err != nil {
 			if errors.Is(err, os.ErrDeadlineExceeded) {
-				return nil
+				return fmt.Errorf("%w: no native delivery receipt", core.ErrSubmissionUncertain)
 			}
 			return err
 		}
@@ -193,6 +193,8 @@ func awaitReceipt(ln *net.UnixListener, id string, wait time.Duration) error {
 				conn.Close()
 				return NotReadError{Status: r.Status}
 			case "delivered":
+				conn.Close()
+				return nil
 			default:
 				conn.Close()
 				return fmt.Errorf("%w: unknown native peer receipt %q", core.ErrSubmissionUncertain, r.Status)

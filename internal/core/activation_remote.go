@@ -102,7 +102,11 @@ func (c *Core) activationReceiptIn(tx *sql.Tx, a Activation, state, result strin
 	if err = tx.QueryRow(`SELECT receipt_seq FROM ym_activation_origins WHERE id=?`, a.ID).Scan(&revision); err != nil {
 		return err
 	}
-	return c.activationRelayIn(tx, origin, ActivationMessage{Operation: "receipt", Revision: revision, Origin: activationSelfIn(tx), Action: Activation{ID: a.ID}, Session: target, State: state, Result: result})
+	var delivered, acknowledged sql.NullString
+	if err = tx.QueryRow(`SELECT delivered_at,acknowledged_at,attempt,batch FROM ym_activations WHERE id=?`, a.ID).Scan(&delivered, &acknowledged, &a.Attempt, &a.Batch); err != nil {
+		return err
+	}
+	return c.activationRelayIn(tx, origin, ActivationMessage{Operation: "receipt", Revision: revision, Origin: activationSelfIn(tx), Action: Activation{ID: a.ID, Attempt: a.Attempt, Batch: a.Batch, DeliveredAt: parseTime(delivered), AcknowledgedAt: parseTime(acknowledged)}, Session: target, State: state, Result: result})
 }
 
 func (c *Core) cancelTransferredActivationIn(tx *sql.Tx, a Activation) error {
@@ -195,7 +199,7 @@ func (c *Core) ReceiveActivation(m ActivationMessage) error {
 		if _, err = tx.Exec(`UPDATE ym_activation_origins SET received_seq=? WHERE id=?`, m.Revision, m.Action.ID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`UPDATE ym_activations SET state=?,result=?,error=? WHERE id=? AND state NOT IN ('done','superseded')`, state, m.Result, why, m.Action.ID); err != nil {
+		if _, err = tx.Exec(`UPDATE ym_activations SET state=?,result=?,error=?,delivered_at=coalesce(?,delivered_at),acknowledged_at=coalesce(?,acknowledged_at),attempt=max(attempt,?) WHERE id=? AND state NOT IN ('done','superseded')`, state, m.Result, why, stamp(m.Action.DeliveredAt), stamp(m.Action.AcknowledgedAt), m.Action.Attempt, m.Action.ID); err != nil {
 			return err
 		}
 		if state == "done" || state == "superseded" || state == "sent" {
@@ -391,7 +395,7 @@ func (c *Core) AcceptAction(id, session string) error {
 	if target != session || state != "claimed" && state != "uncertain" && state != "sent" {
 		return errors.New("only the accepting supervisor session can acknowledge its current action")
 	}
-	if _, err = tx.Exec(`UPDATE ym_activations SET state='sent',error='' WHERE id=?`, id); err != nil {
+	if _, err = tx.Exec(`UPDATE ym_activations SET state='sent',error='',acknowledged_at=coalesce(acknowledged_at,?) WHERE id=?`, stamp(c.now()), id); err != nil {
 		return err
 	}
 	a := Activation{ID: id}
