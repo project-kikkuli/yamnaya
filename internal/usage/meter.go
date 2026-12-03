@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log"
@@ -624,7 +625,9 @@ func (m *Meter) build(now time.Time) core.Fleet {
 			s.Last = t
 		}
 	}
-	for k, t := range m.sums {
+	// Sums add in one order every build, so unchanged usage prints the same dollars to the last digit.
+	for _, k := range slices.SortedFunc(maps.Keys(m.sums), compareSums) {
+		t := m.sums[k]
 		fl := m.byID[k.File]
 		if fl == nil {
 			continue
@@ -681,7 +684,8 @@ func (m *Meter) build(now time.Time) core.Fleet {
 	for id, s := range sessions {
 		own[id] = s.Total
 	}
-	for id, s := range sessions {
+	for _, id := range slices.Sorted(maps.Keys(sessions)) {
+		s := sessions[id]
 		seen := map[string]bool{id: true}
 		for at := s.Parent; at != "" && !seen[at]; at = sessions[at].Parent {
 			seen[at] = true
@@ -700,6 +704,18 @@ func (m *Meter) build(now time.Time) core.Fleet {
 	}
 	sort.Slice(f.Limits, func(i, j int) bool { return f.Limits[i].Name < f.Limits[j].Name })
 	return f
+}
+
+func compareSums(a, b sumKey) int {
+	return cmp.Or(cmp.Compare(a.File, b.File), strings.Compare(a.Model, b.Model), strings.Compare(a.Day, b.Day),
+		cmp.Compare(a.Class.Tier, b.Class.Tier), cmp.Compare(btoi(a.Class.Fast), btoi(b.Class.Fast)), cmp.Compare(btoi(a.Class.US), btoi(b.Class.US)))
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // shares gives each file's fraction of the API-priced usage that fell inside every window between its start and now,

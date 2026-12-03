@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -429,5 +430,25 @@ func TestClosingTheMeterCutsAScanShortAndCommitsNothing(t *testing.T) {
 	st, err := reopened.Scan(ts)
 	if err != nil || st.Changed != 400 {
 		t.Fatalf("next scan changed %d files (%v), want all 400 left for it", st.Changed, err)
+	}
+}
+
+func TestUnchangedUsageAddsUpToTheSameDollarsEveryBuild(t *testing.T) {
+	m := meter(t)
+	dir := filepath.Join(m.ClaudeDir, "projects", "-Users-me-app", parentID)
+	write(t, dir+".jsonl", reply("msg_0", "claude-opus-5-5", 7, 13, 1700, 0, 0))
+	for i := int64(1); i <= 40; i++ {
+		model := []string{"claude-opus-5-5", "claude-sonnet-5"}[i%2]
+		write(t, fmt.Sprintf("%s/subagents/agent-a%d.jsonl", dir, i), reply(fmt.Sprintf("msg_%d", i), model, i*37, i*i*11, i*1013, i*7, 0))
+	}
+	first := scan(t, m)
+	if first.Today.USD <= 0 {
+		t.Fatalf("today %v, want priced usage", first.Today)
+	}
+	for range 20 {
+		got := m.build(ts)
+		if !reflect.DeepEqual(got.Today, first.Today) || !reflect.DeepEqual(got.Week, first.Week) || !reflect.DeepEqual(got.Sessions, first.Sessions) || !reflect.DeepEqual(got.Agents, first.Agents) {
+			t.Fatalf("a build over the same usage gave today %v, want %v", got.Today.USD, first.Today.USD)
+		}
 	}
 }

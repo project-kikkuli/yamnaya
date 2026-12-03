@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -141,22 +142,43 @@ func boardCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 // snapshotPath is where ym serve keeps the board it last worked from, for other hosts to read.
 func snapshotPath(dir string) string { return filepath.Join(dir, "board.json") }
 
-// writeSnapshot keeps b as this host's board snapshot, stamped with when it was taken.
-func writeSnapshot(c *core.Core, dir string, b core.Board) error {
+// boardSnapshot keeps b as this host's board snapshot, rewriting it when the board changed or its stamp nears SnapshotLate.
+type boardSnapshot struct {
+	sum [sha256.Size]byte
+	at  time.Time
+}
+
+// write skips a board built before the usage meter's first scan, whose usage would replace the last snapshot's with none.
+func (s *boardSnapshot) write(c *core.Core, dir string, b core.Board) error {
+	if c.Meter != nil && !b.Fleet.Ready {
+		return nil
+	}
 	out, err := hostBoard(c, b)
 	if err != nil {
 		return err
 	}
-	out.At = ts(time.Now())
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
-	path := snapshotPath(dir)
-	if err := os.WriteFile(path+".new", raw, 0o600); err != nil {
+	now, sum := time.Now(), sha256.Sum256(raw)
+	if sum == s.sum && now.Sub(s.at) < core.SnapshotLate/2 {
+		return nil
+	}
+	at, err := json.Marshal(ts(now))
+	if err != nil {
 		return err
 	}
-	return os.Rename(path+".new", path)
+	stamped := append(append(append([]byte(`{"at":`), at...), ','), raw[1:]...)
+	path := snapshotPath(dir)
+	if err := os.WriteFile(path+".new", stamped, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		return err
+	}
+	s.sum, s.at = sum, now
+	return nil
 }
 
 // hostBoard is b as another host's ym reads it: this host's own sessions, items, launches and goal tree.

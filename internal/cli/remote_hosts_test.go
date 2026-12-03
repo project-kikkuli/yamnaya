@@ -247,7 +247,7 @@ func TestBoardPrintsTheSnapshotYmServeTookAndBuildsNothing(t *testing.T) {
 	if _, err := run(); err == nil || !strings.Contains(err.Error(), "no board snapshot yet") {
 		t.Fatalf("before any snapshot: %v, want it to say there is none yet", err)
 	}
-	if err := writeSnapshot(c, dir, core.Board{}); err != nil {
+	if err := (&boardSnapshot{}).write(c, dir, core.Board{}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := run()

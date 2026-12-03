@@ -157,7 +157,7 @@ func TestARemoteGoalsBriefOpensFromItsHostsSnapshotOrTheLastOneRead(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSnapshot(fc, far, b); err != nil {
+	if err := (&boardSnapshot{}).write(fc, far, b); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, _ := os.ReadFile(snapshotPath(far))

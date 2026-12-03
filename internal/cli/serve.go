@@ -151,6 +151,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			}()
 		}
 		last := time.Now()
+		var snapshot boardSnapshot
 		// stale is the last warning logged that a newer ym is first on PATH, so each is logged once.
 		stale := ""
 		site := &briefSite{core: e.core, public: core.BriefsURL()}
@@ -175,7 +176,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 				}
 			}
 			err := serveCycle(e.core, site.observe, func(b core.Board) {
-				if err := writeSnapshot(e.core, dir, b); err != nil {
+				if err := snapshot.write(e.core, dir, b); err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "board snapshot:", err)
 				}
 			})
