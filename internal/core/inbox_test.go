@@ -18,7 +18,9 @@ func TestManagersReceiveOnlyConcreteDueActionsWhileStatusRemainsReadable(t *test
 	}{
 		{"failed CI", EventCIRed, "fix the failed check", WakeDebounce, true},
 		{"machine overload stays observable", EventMachineThrottled, "load 76 on 12 cores; slots held", WakeDebounce, false},
-		{"agent report", EventFinished, "agent a1 (work a1) is idle. Its last message, verbatim: PR is up.", DigestEvery, true},
+		{"agent report", EventFinished, "agent a1 (work a1) is idle. Its last message, verbatim: PR is up.", WakeDebounce, true},
+		{"pull request ready to merge", EventPRReady, `"Importer" is green and ready to merge`, WakeDebounce, true},
+		{"routine status waits for the digest", EventCIGreen, "CI passed on the importer", DigestEvery, false},
 		{"merge conflict", EventConflict, "resolve the base conflict", WakeDebounce, true},
 		{"explicit timer", EventTimer, "check the canary error rate", WakeDebounce, true},
 	} {
@@ -28,14 +30,20 @@ func TestManagersReceiveOnlyConcreteDueActionsWhileStatusRemainsReadable(t *test
 			g, m := w.goal(t, "ship the importer", "/repo/august")
 			start := w.clock
 			payload := tc.payload
-			if tc.kind == EventCIRed || tc.kind == EventConflict {
+			if tc.kind == EventCIRed || tc.kind == EventConflict || tc.kind == EventPRReady {
 				url := "https://github.com/acme/august/pull/7"
 				payload += " " + url
 				st := PRStatus{State: "OPEN", Fetched: w.clock, Merge: PRMergeFacts{OID: "head"}}
-				if tc.kind == EventCIRed {
+				switch tc.kind {
+				case EventCIRed:
 					st.Failed = 1
-				} else {
+				case EventConflict:
 					st.Merge.Mergeable = "CONFLICTING"
+				default:
+					st.Merge.Mergeable, st.Merge.MergeState = "MERGEABLE", "CLEAN"
+					if err := w.core.Store.SetAuthority("august", true); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if err := w.core.Store.SavePRStatus(url, st); err != nil {
 					t.Fatal(err)
@@ -52,6 +60,9 @@ func TestManagersReceiveOnlyConcreteDueActionsWhileStatusRemainsReadable(t *test
 					t.Fatal(err)
 				}
 				w.dispatch(t)
+				if pending, err := w.core.Store.undelivered(g.ID); err != nil || (len(pending) == 0) != (at >= tc.due) {
+					t.Fatalf("at %s %d events still wait for the manager, err %v; want delivered from %s", at, len(pending), err, tc.due)
+				}
 				got := wakes(w.handedTo(m.Session))
 				want := 0
 				if tc.action && at >= tc.due {

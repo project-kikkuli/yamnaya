@@ -10,10 +10,10 @@ import (
 	"unicode/utf8"
 )
 
-// wakeKinds are the events that wake a manager or chief: something needs it now. Every other event waits in its inbox for the next
-// wake, or for the digest.
+// wakeKinds are the events that wake a manager or chief: something needs it now, including a worker's final report and a pull
+// request ready to merge. Every other event waits in its inbox for the next wake, or for the digest.
 var wakeKinds = map[string]bool{
-	EventAsked: true, EventStuck: true, EventAgentStopped: true, EventAgentHung: true, EventAgentAdrift: true, EventAgentSwollen: true,
+	EventFinished: true, EventPRReady: true, EventAsked: true, EventStuck: true, EventAgentStopped: true, EventAgentHung: true, EventAgentAdrift: true, EventAgentSwollen: true,
 	EventAgentOnboarding: true, EventResumeFailed: true, EventCIRed: true, EventConflict: true, EventReview: true, EventSteered: true, EventFailedVerify: true,
 	EventTimer: true, EventNudge: true, EventMachineThrottled: true, EventRelayFailed: true, EventAgentLimited: true, EventRelayStalled: true, EventRelayBack: true,
 }
