@@ -87,7 +87,7 @@ func TestYmOffHoldsEveryDeliveryAndOnHandsItOverInOneMessage(t *testing.T) {
 				}
 				if !off && d.suspended {
 					g, err := w.core.Store.Goal(g.ID)
-					if err != nil || g.State != GoalStuck || len(w.got(to)) != 0 {
+					if err != nil || g.State != GoalActive || len(w.got(to)) != 0 {
 						t.Fatalf("quiet status not passive: %+v %v %q", g, err, w.got(to))
 					}
 					return
@@ -122,7 +122,7 @@ func TestYmOffHoldsEveryDeliveryAndOnHandsItOverInOneMessage(t *testing.T) {
 					w.supervise(t)
 					w.dispatch(t)
 					g, err := w.core.Store.Goal(g.ID)
-					if err != nil || g.State != GoalStuck || len(w.got(to)) != 0 {
+					if err != nil || g.State != GoalActive || len(w.got(to)) != 0 {
 						t.Fatalf("quiet status after on not passive: %+v %v %q", g, err, w.got(to))
 					}
 					return

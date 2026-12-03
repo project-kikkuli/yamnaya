@@ -1077,14 +1077,18 @@ func TestAWakeOrErrorAboutAGoalOrChiefNamesIt(t *testing.T) {
 				t.Fatalf("quiet status prompted manager: %q", got)
 			}
 			rows := goalRows(w.board(t))
-			if len(rows) != 1 {
-				t.Fatalf("stuck status missing: %q", rows)
+			if len(rows) != 0 {
+				t.Fatalf("silence created owner work: %q", rows)
 			}
 			stored, err := w.core.Store.Goal(g.ID)
-			if err != nil || stored.State != GoalStuck {
+			if err != nil || stored.State != GoalActive {
 				t.Fatalf("quiet status %+v %v", stored, err)
 			}
-			return w.core.RefName(g.ID) + " " + stored.Evidence
+			n, _ := w.board(t).Node(m.ID)
+			if n.Standing != StandQuiet {
+				t.Fatalf("quiet observation stands %q", n.Standing)
+			}
+			return w.core.RefName(g.ID) + " " + n.Standing
 		}, "named-goal"},
 		{"the adopt nudge", func(t *testing.T, w *orgWorld, _ Goal, m, boss Manager) string {
 			w.steer(t, m.ID, "new plan", boss.ID)

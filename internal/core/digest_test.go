@@ -455,7 +455,7 @@ func TestWhatAChiefsOwnAgentsDoWakesItAsItWouldAManager(t *testing.T) {
 		{EventCIRed, true},
 		{EventConflict, true},
 		{EventReview, true},
-		{EventAgentHung, true},
+		{EventAgentHung, false},
 		{EventAgentAdrift, false},
 		{EventCIGreen, false},
 		{EventPROpened, false},

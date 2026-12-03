@@ -47,8 +47,8 @@ func TestASignedOutLoginGetsOneOwnerChoreThatClosesOnceItIsSignedIn(t *testing.T
 		w.supervise(t)
 	}
 	got, _ := w.core.Store.Goal(g.ID)
-	if got.State != GoalStuck || !strings.Contains(got.Evidence, "manager pane shows a login prompt") {
-		t.Fatalf("goal %s (%q), want stuck on the login prompt", got.State, got.Evidence)
+	if got.State != GoalActive || got.Evidence != "" || len(chores()) != 1 || len(shown) != 1 {
+		t.Fatalf("goal %s (%q), want active with one concrete login chore and no silence escalation", got.State, got.Evidence)
 	}
 
 	known = false

@@ -79,7 +79,7 @@ func TestAStoppedAgentReachesItsChiefAndTheFeedButNotTheOwnersUnread(t *testing.
 			quietStuck = true
 		}
 	}
-	if stops != 1 || !quietStuck || n.Feed.Unread != 1 {
-		t.Fatalf("feed %v unread %d, want one stop plus independent quiet-stuck owner news", kinds(n.Feed.Recent), n.Feed.Unread)
+	if stops != 1 || quietStuck || n.Feed.Unread != 0 {
+		t.Fatalf("feed %v unread %d, want one actionable stop without silence-based owner news", kinds(n.Feed.Recent), n.Feed.Unread)
 	}
 }

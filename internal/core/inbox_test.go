@@ -94,9 +94,9 @@ func TestAWakeCarriesEachEventInOneShortLineAndYmGoalEventPrintsItWhole(t *testi
 	w := newOrgWorld(t)
 	g, m := w.goal(t, "ship the importer", "/repo/august")
 	w.spawn("a1", m.Session)
-	w.set("a1", func(s *Session) { s.Status = Busy; s.Since = w.clock.Add(-HungAfter - time.Minute) })
+	w.set("a1", func(s *Session) { s.Status = Idle; s.ResultAt = w.clock })
 	long := "agent a1 (work a1) is idle. Its last message, verbatim: " + strings.Repeat("every detail of the parser, ", 200) + "THE END"
-	e, _, err := w.core.RecordGoalEvent(g.ID, EventAgentHung, long, "")
+	e, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, long, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +109,11 @@ func TestAWakeCarriesEachEventInOneShortLineAndYmGoalEventPrintsItWhole(t *testi
 		t.Fatalf("manager woke %d times, want once", len(got))
 	}
 	for _, line := range strings.Split(got[0], "\n") {
-		if n := len([]rune(line)); strings.Contains(line, "agent-hung:") && n > lineMax {
+		if n := len([]rune(line)); strings.Contains(line, "agent-finished:") && n > lineMax {
 			t.Fatalf("a wake line runs %d characters, want at most about %d:\n%s", n, lineMax, line)
 		}
 	}
-	if strings.Contains(got[0], "THE END") || !strings.Contains(got[0], "#"+strconv.FormatInt(e.Seq, 10)+" agent-hung: agent a1 (work a1): every detail") {
+	if strings.Contains(got[0], "THE END") || !strings.Contains(got[0], "#"+strconv.FormatInt(e.Seq, 10)+" agent-finished: agent a1 (work a1): every detail") {
 		t.Fatalf("wake does not name the event by number with the start of its text:\n%s", got[0])
 	}
 	whole, err := w.core.Store.GoalEvent(e.Seq)

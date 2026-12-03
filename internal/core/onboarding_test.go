@@ -135,11 +135,8 @@ func TestOnboardingWaitsOnTheOwnerLikeADialog(t *testing.T) {
 		t.Fatalf("agent %+v", s)
 	}
 	act := activity{sessions: map[string][]*Live{m.ID: {&s}}}
-	if got := w.core.lastMoved(act, m); !got.Equal(w.core.now()) {
-		t.Errorf("lastMoved = %v, want now: a goal waiting on the owner has not stalled", got)
-	}
-	if !w.core.inFlight(b, b.Org, m) {
-		t.Error("inFlight false: its manager would be nudged though the owner holds the agent")
+	if got := w.core.lastMoved(act, m); !got.Equal(s.Since) {
+		t.Errorf("lastMoved = %v, want observed turn start %v without manufacturing progress", got, s.Since)
 	}
 	if !w.core.busyTold(s, w.clock.Add(-2*time.Hour)) {
 		t.Error("busyTold false: a digest would be typed into the setup screen")
