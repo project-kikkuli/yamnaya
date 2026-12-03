@@ -266,6 +266,8 @@ func (s *State) Sample(at time.Time, host Host, procs []Process, roots, jobs map
 			r.AgentMemory += p.Memory
 		}
 	}
+	// A listing may not see other users' processes, so the host's busy ticks bound the total from below.
+	r.CPU = max(r.CPU, host.Busy*float64(host.Cores)*100)
 	if err := s.Observe(at, r); err != nil {
 		return err
 	}

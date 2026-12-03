@@ -417,3 +417,30 @@ func TestAgentMemoryShareCountsCompressedPagesAtFullSize(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessorShareCountsWorkTheListingCannotSee(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		cores     int
+		agent     float64
+		other     float64
+		wantCause string
+	}{
+		{"busy cores the listing misses dilute the agents' share", 4, 60, 0, ""},
+		{"agents doing most of the busy work still strain", 4, 300, 0, "cpu"},
+		{"a listing that sees more than the ticks keeps its own total", 1, 100, 100, "cpu"},
+		{"unknown cores leave the listing's total", 0, 60, 0, "cpu"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			host := Host{Memory: 24 * gib, Free: 8 * gib, Level: 1, Busy: 0.95, Cores: c.cores}
+			procs := []Process{{PID: 10, Command: "codex", CPU: c.agent}, {PID: 20, Command: "other", CPU: c.other}}
+			var state State
+			if err := state.Sample(time.Now(), host, procs, map[int]Owner{10: {Session: "w"}}, nil, func(Process, int) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if state.Cause != c.wantCause {
+				t.Fatalf("cause %q (%s), want %q", state.Cause, state.Reading.Reason("cpu"), c.wantCause)
+			}
+		})
+	}
+}

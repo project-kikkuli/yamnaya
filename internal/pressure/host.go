@@ -1,15 +1,19 @@
 package pressure
 
-import "time"
+import (
+	"runtime"
+	"time"
+)
 
 // Host is the machine's memory and processor state at one reading. Level is the kernel's memory pressure: 1 normal,
 // 2 warn, 4 critical, 0 when the kernel reports none. Busy is the share of processor time spent busy since the
 // previous reading; waiting on disk is not busy. SwapIns is pages read back from swap per second over the last
 // SwapWindow. Compressed is the uncompressed size of what the compressor holds, Compressor the memory it occupies.
+// Cores is how many processors Busy spreads over.
 type Host struct {
 	Memory, Free, Swap     uint64
 	Compressed, Compressor uint64 `json:",omitempty"`
-	Level                  int
+	Level, Cores           int
 	Busy                   float64
 	SwapIns                float64 `json:",omitempty"`
 }
@@ -39,6 +43,7 @@ func (m *Meter) Read() (Host, error) {
 	if err != nil {
 		return h, err
 	}
+	h.Cores = runtime.NumCPU()
 	if m.total > 0 && total > m.total {
 		h.Busy = float64(busy-m.busy) / float64(total-m.total)
 	}
