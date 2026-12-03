@@ -421,7 +421,7 @@ func (s *Store) feeds() (map[string]Feed, error) {
 	for i, kind := range movementKinds {
 		movementArgs[i] = kind
 	}
-	movements, err := s.db.Query(`SELECT goal, max(created) FROM ym_goal_events WHERE kind IN (?`+strings.Repeat(", ?", len(movementKinds)-1)+`) GROUP BY goal`, movementArgs...)
+	movements, err := s.db.Query(`SELECT goal, created FROM ym_goal_events WHERE seq IN (SELECT max(seq) FROM ym_goal_events WHERE kind IN (?`+strings.Repeat(", ?", len(movementKinds)-1)+`) GROUP BY goal)`, movementArgs...)
 	if err != nil {
 		return nil, err
 	}

@@ -173,3 +173,20 @@ func TestOldGoalSchemaAddsAnUnseededObservationClock(t *testing.T) {
 		t.Fatalf("migration copied synthetic time: %+v err=%v", goal, err)
 	}
 }
+
+func TestObservedEventClockKeepsFractionalSecondOrdering(t *testing.T) {
+	w := newOrgWorld(t)
+	g, _ := w.goal(t, "ship the importer", "/repo/august")
+	w.clock = w.clock.Add(time.Hour).Truncate(time.Second)
+	if _, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "first report", "first"); err != nil {
+		t.Fatal(err)
+	}
+	w.clock = w.clock.Add(100 * time.Millisecond)
+	if _, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "newer report", "second"); err != nil {
+		t.Fatal(err)
+	}
+	feeds, err := w.core.Store.Feeds()
+	if err != nil || !feeds[g.ID].ObservedAt.Equal(w.clock) {
+		t.Fatalf("observed=%v want=%v err=%v", feeds[g.ID].ObservedAt, w.clock, err)
+	}
+}
