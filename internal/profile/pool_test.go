@@ -398,3 +398,25 @@ func TestOwnersDefaultLoginsBecomeEveryHostsDefaultAsOneAccount(t *testing.T) {
 		t.Fatalf("host config lost its own keys: %s", cfg)
 	}
 }
+
+func TestAProxyBaseURLKeepsTheDefaultLoginsIdentityAndAKeyHidesIt(t *testing.T) {
+	for _, c := range []struct {
+		env  string
+		want bool
+	}{{"ANTHROPIC_BASE_URL", true}, {"ANTHROPIC_API_KEY", false}} {
+		t.Run(c.env, func(t *testing.T) {
+			dir := isolated(t)
+			root := os.Getenv("CLAUDE_CONFIG_DIR")
+			claudeLogin(t, root, filepath.Join(root, ".claude.json"), "me", "rt", time.Now().Add(7*time.Hour))
+			t.Setenv(c.env, "http://127.0.0.1:8484/anthropic")
+			ps, err := Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			def, _ := Find(ps, "claude", "")
+			if again, _ := Load(dir); (def.Account != "") != c.want || again[0].Account != def.Account {
+				t.Fatalf("with %s the default reads account %q", c.env, def.Account)
+			}
+		})
+	}
+}

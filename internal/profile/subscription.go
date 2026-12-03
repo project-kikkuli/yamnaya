@@ -115,7 +115,8 @@ func authEnvironment(harness string) bool {
 		if harness == "codex" {
 			matches = strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "CODEX_")
 		}
-		if matches && os.Getenv(key) != "" {
+		// A base URL only routes the login's own requests, through a proxy say; it bills no other account.
+		if matches && !strings.HasSuffix(key, "_BASE_URL") && os.Getenv(key) != "" {
 			return true
 		}
 	}
