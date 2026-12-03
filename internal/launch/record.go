@@ -60,6 +60,8 @@ type Record struct {
 	OwnStop bool `json:"own_stop,omitempty"`
 	// Moved names the host ym move resumed the session on; ym revive brings it back there, not here.
 	Moved string `json:"moved,omitempty"`
+	// Arrival is the token of the ym move that brought the session to this host, which the host it left asks about after a lost connection.
+	Arrival string `json:"arrival,omitempty"`
 	// Landed is when ym ended the session and removed its worktree; ym revive recreates both from Worktree and Head.
 	Landed time.Time `json:"landed,omitzero"`
 	// Recovery is the work ym kill bundled out of the worktree before removing it; ym revive puts it back.

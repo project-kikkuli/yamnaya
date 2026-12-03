@@ -22,7 +22,9 @@ type Stopper struct {
 	Poll   time.Duration
 	// Grace is how long each signal gets to end the agent.
 	Grace time.Duration
-	Say   func(string)
+	// Patience bounds the wait for the session to settle; zero waits as long as it takes.
+	Patience time.Duration
+	Say      func(string)
 }
 
 // ErrReused means the agent's pid now runs something else.
@@ -30,7 +32,7 @@ var ErrReused = errors.New("pid no longer runs the session")
 
 // Stop waits until the session is settled, then ends exactly its agent process with SIGINT, then SIGTERM. It returns the session as last read.
 func (s Stopper) Stop(l core.Live) (core.Live, error) {
-	said := ""
+	said, since := "", time.Now()
 	for {
 		next, err := s.Look()
 		if errors.Is(err, core.ErrNotFound) {
@@ -46,7 +48,11 @@ func (s Stopper) Stop(l core.Live) (core.Live, error) {
 		if l.Settled() {
 			break
 		}
-		if why := unsettled(l); why != said {
+		why := unsettled(l)
+		if s.Patience > 0 && time.Since(since) > s.Patience {
+			return l, fmt.Errorf("%s did not settle within %s (%s); try again once it is idle", core.Short(l.ID), s.Patience, why)
+		}
+		if why != said {
 			s.say("waiting: " + why)
 			said = why
 		}

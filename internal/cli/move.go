@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -54,6 +56,7 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	rec.Arrival = fmt.Sprintf("%x", time.Now().UnixNano())
 	pack, err := packMove(rec)
 	if err != nil {
 		return "", fmt.Errorf("%s ended here with its work kept, but ym could not pack it for %s, so ym revive %s resumes it here: %w", rec.Key, host, rec.Key, err)
@@ -63,9 +66,17 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 	}
 	out, err := arriveOn(host, pack)
 	if err != nil {
-		return "", fmt.Errorf("%s ended here with its work kept, but did not start on %s, so ym revive %s resumes it here: %w", rec.Key, host, rec.Key, err)
+		// The other host settles what happened, and an arrival it has not begun can no longer begin.
+		switch state, qerr := askArrival(host, rec.Key, rec.Arrival); {
+		case qerr != nil:
+			return "", fmt.Errorf("%s ended here with its work kept; whether it arrived on %s is unknown (%v, then %v): ym remote %s launch list shows it if it did, else ym revive %s resumes it here",
+				rec.Key, host, err, qerr, host, rec.Key)
+		case state != arrivedState:
+			return "", fmt.Errorf("%s ended here with its work kept, but did not arrive on %s, so ym revive %s resumes it here: %w", rec.Key, host, rec.Key, err)
+		}
+		out = fmt.Sprintf("arrived, though the connection ended first (%v); ym remote %s launch list shows it", err, host)
 	}
-	rec.Moved = host
+	rec.Moved, rec.Arrival = host, ""
 	if err := l.records.Save(rec); err != nil {
 		return "", err
 	}
@@ -91,6 +102,18 @@ func (l launcher) leave(ref, host string, say func(string)) (launch.Record, erro
 	} else if rec, err = l.find(ref); err != nil {
 		return rec, err
 	}
+	if rec.Moved != "" && (!live || recorded) {
+		return rec, fmt.Errorf("%s lives on %s since ym moved it there; move it from there: ym remote %s move %s --host <host>", rec.Key, rec.Moved, rec.Moved, rec.Key)
+	}
+	path := rec.Worktree.Path
+	if path == "" && live {
+		path = s.Cwd
+	}
+	if _, err := os.Stat(path); err == nil && path != "" {
+		if keep, why := launch.Pinned(path); keep != "" {
+			return rec, fmt.Errorf("ym move cannot carry all of %s: it %s; move that out first", path, why)
+		}
+	}
 	if live {
 		if !recorded {
 			if why := launch.Unadoptable(s.Cwd, filepath.Dir(l.records.Dir), !l.everywhere); why != "" {
@@ -100,15 +123,19 @@ func (l launcher) leave(ref, host string, say func(string)) (launch.Record, erro
 			return rec, err
 		}
 		st := launch.Stopper{
-			Look:   func() (core.Live, error) { return l.core.Find(s.ID) },
-			Runs:   func(pid int) (bool, bool) { return l.core.Runs(pid, s.Harness, s.ID) },
-			Signal: l.core.SignalFunc(),
-			Poll:   250 * time.Millisecond,
-			Grace:  3 * time.Second,
-			Say:    say,
+			Look:     func() (core.Live, error) { return l.core.Find(s.ID) },
+			Runs:     func(pid int) (bool, bool) { return l.core.Runs(pid, s.Harness, s.ID) },
+			Signal:   l.core.SignalFunc(),
+			Poll:     250 * time.Millisecond,
+			Grace:    3 * time.Second,
+			Patience: moveIdleWait,
+			Say:      say,
 		}
 		last, err := st.Stop(s)
 		if err != nil {
+			if recorded {
+				l.forgetOwnStop(rec.Key)
+			}
 			return rec, err
 		}
 		if !recorded {
@@ -141,10 +168,17 @@ func (l launcher) leave(ref, host string, say func(string)) (launch.Record, erro
 		if _, err := l.end(rec, "", why); err != nil {
 			return rec, err
 		}
+		if _, err := os.Stat(rec.Worktree.Path); err == nil {
+			return rec, fmt.Errorf("%s ended here but its worktree %s stays, holding what a bundle cannot carry, so ym did not move it; ym revive %s resumes it here",
+				rec.Key, rec.Worktree.Path, rec.Key)
+		}
 	}
 	rec, _ = l.records.Find(rec.Key)
 	return rec, nil
 }
+
+// moveIdleWait bounds how long ym move waits for a session to sit idle before giving up and leaving it running.
+const moveIdleWait = 15 * time.Minute
 
 // packMove is rec's record, bundle and conversation files as a gzipped tar.
 func packMove(rec launch.Record) ([]byte, error) {
@@ -161,10 +195,6 @@ func packMove(rec launch.Record) ([]byte, error) {
 		out, _ := exec.Command("git", "--git-dir="+rec.Worktree.GitDir, "remote", "get-url", "origin").Output()
 		origin = strings.TrimSpace(string(out))
 	}
-	meta, err := json.Marshal(moving{Record: rec, Home: home, Origin: origin})
-	if err != nil {
-		return nil, err
-	}
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
@@ -175,11 +205,23 @@ func packMove(rec launch.Record) ([]byte, error) {
 		_, err := tw.Write(data)
 		return err
 	}
-	if err := add(movingFile, meta); err != nil {
+	tmp, err := os.MkdirTemp("", "ym-move-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	if rec.Recovery, err = moveBundle(rec, tmp); err != nil {
 		return nil, err
 	}
 	if rec.Recovery.Bundle != "" {
 		files[movingBundle] = rec.Recovery.Bundle
+	}
+	meta, err := json.Marshal(moving{Record: rec, Home: home, Origin: origin})
+	if err != nil {
+		return nil, err
+	}
+	if err := add(movingFile, meta); err != nil {
+		return nil, err
 	}
 	for name, path := range files {
 		data, err := os.ReadFile(path)
@@ -197,6 +239,77 @@ func packMove(rec launch.Record) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// moveBundle bundles into dir rec's work down to what origin holds now. A kill's bundle also leaves out what this clone's remote
+// branches and default branch hold, which origin may have dropped and the other host then cannot fetch.
+func moveBundle(rec launch.Record, dir string) (launch.Recovery, error) {
+	r := rec.Recovery
+	r.Bundle = ""
+	tip := r.Work
+	if tip == "" {
+		tip = rec.Head
+	}
+	if rec.Worktree.GitDir == "" || tip == "" {
+		return r, nil
+	}
+	gd := "--git-dir=" + rec.Worktree.GitDir
+	heads, err := exec.Command("git", gd, "ls-remote", "--heads", "--tags", "origin").Output()
+	if err != nil {
+		return r, fmt.Errorf("read what origin holds: %w", err)
+	}
+	var ids strings.Builder
+	for _, line := range strings.Split(strings.TrimSpace(string(heads)), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			ids.WriteString(f[0] + "\n")
+		}
+	}
+	check := exec.Command("git", gd, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	check.Stdin = strings.NewReader(ids.String())
+	known, err := check.Output()
+	if err != nil {
+		return r, err
+	}
+	var not strings.Builder
+	for _, line := range strings.Split(string(known), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] != "missing" {
+			not.WriteString("^" + f[0] + "\n")
+		}
+	}
+	count := exec.Command("git", gd, "rev-list", "--count", "--stdin", tip)
+	count.Stdin = strings.NewReader(not.String())
+	n, err := count.Output()
+	if err != nil {
+		return r, err
+	}
+	commits, _ := strconv.Atoi(strings.TrimSpace(string(n)))
+	if commits == 0 {
+		return r, nil
+	}
+	if r.Commits = commits; r.Work != "" {
+		r.Commits--
+	}
+	// The other host fetches the bundle by the ref a kill's bundle uses, so it borrows that ref and puts back what it held.
+	ref := "refs/ym-recovery/" + rec.Key
+	held, _ := exec.Command("git", gd, "rev-parse", "--verify", "--quiet", ref).Output()
+	if out, err := exec.Command("git", gd, "update-ref", ref, tip).CombinedOutput(); err != nil {
+		return r, fmt.Errorf("%w: %s", err, out)
+	}
+	defer func() {
+		if was := strings.TrimSpace(string(held)); was != "" {
+			exec.Command("git", gd, "update-ref", ref, was).Run()
+		} else {
+			exec.Command("git", gd, "update-ref", "-d", ref).Run()
+		}
+	}()
+	bundle := filepath.Join(dir, rec.Key+".bundle")
+	create := exec.Command("git", gd, "bundle", "create", "--quiet", bundle, "--stdin")
+	create.Stdin = strings.NewReader(ref + "\n" + not.String())
+	if out, err := create.CombinedOutput(); err != nil {
+		return r, fmt.Errorf("bundle %s: %w: %s", rec.Key, err, out)
+	}
+	r.Bundle = bundle
+	return r, nil
 }
 
 // conversationFiles are rec's transcript files by their name in the pack: a Claude transcript with the directory of its subagents
@@ -266,10 +379,16 @@ func (l launcher) arrive(dir string) (string, error) {
 		return "", err
 	}
 	rec := m.Record
-	if l.records.Has(rec.Key) {
-		if now, ok := l.records.Find(rec.Key); ok && now.Key == rec.Key && !now.IsLanded() {
-			return "", fmt.Errorf("%s already runs here", rec.Key)
-		}
+	unlock, err := l.arrivalLock(rec.Key, time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if _, err := os.Stat(l.abandoned(rec)); err == nil {
+		return "", fmt.Errorf("the host %s left gave up on this arrival after losing the connection, and resumes it there", rec.Key)
+	}
+	if now, ok := l.records.Find(rec.Key); ok && now.Key == rec.Key && (!now.IsLanded() || now.Moved == "") {
+		return "", fmt.Errorf("%s already has a record here that ym did not move away, newer than what arrived; ym revive %s here, or ym kill it first", rec.Key, rec.Key)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -310,6 +429,7 @@ func (l launcher) arrive(dir string) (string, error) {
 	rec.Moved, rec.Adopted, rec.Landed = "", false, time.Now()
 	rec.Running, rec.Revive, rec.NativePID, rec.Seen, rec.Killed, rec.OwnStop = false, false, 0, time.Time{}, time.Time{}, false
 	rec.PreviousWorktree, rec.Goal, rec.Blocked, rec.Stamp, rec.Shelved = launch.Worktree{}, "", "", "", nil
+	// Saving the record is the arrival: from then on the session lives here, whether or not it starts now.
 	if err := l.records.Save(rec); err != nil {
 		return "", err
 	}
@@ -321,10 +441,67 @@ func (l launcher) arrive(dir string) (string, error) {
 		}
 		msg = fmt.Sprintf("arrived as %s; ym serve resumes it once this host has room (%v)", rec.Key, err)
 	} else if err != nil {
-		return "", err
+		msg = fmt.Sprintf("arrived as %s but did not start: %v; ym revive %s here starts it", rec.Key, err, rec.Key)
 	}
 	os.RemoveAll(dir)
 	return msg, nil
+}
+
+const arrivedState, absentState = "arrived", "absent"
+
+// arrivalLock holds key's arrival on this host, for up to wait while another holds it.
+func (l launcher) arrivalLock(key string, wait time.Duration) (func(), error) {
+	if err := os.MkdirAll(l.recoveryDir(), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(l.recoveryDir(), key+".arriving"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(wait); ; time.Sleep(200 * time.Millisecond) {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			return func() { f.Close() }, nil
+		}
+		if time.Now().After(end) {
+			f.Close()
+			return nil, fmt.Errorf("another arrival of %s still runs here after %s", key, wait)
+		}
+	}
+}
+
+func (l launcher) abandoned(rec launch.Record) string {
+	return filepath.Join(l.recoveryDir(), rec.Key+"."+rec.Arrival+".abandoned")
+}
+
+// arrival says whether the move with token arrival brought key here; one that has not arrived is barred from arriving later.
+func (l launcher) arrival(key, arrival string) (string, error) {
+	unlock, err := l.arrivalLock(key, 10*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if now, ok := l.records.Find(key); ok && now.Key == key && arrival != "" && now.Arrival == arrival {
+		return arrivedState, nil
+	}
+	return absentState, os.WriteFile(l.abandoned(launch.Record{Key: key, Arrival: arrival}), nil, 0o600)
+}
+
+// askArrival asks host, over its own ssh call, whether the move with token arrival brought key there.
+func askArrival(host, key, arrival string) (string, error) {
+	target, err := sshTarget(host)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, sshBin(), append(sshArgs(target, "-o", "BatchMode=yes"), remoteCommand([]string{"arrive", "--status", arrival, key}))...)
+	var errb bytes.Buffer
+	c.Stderr = &errb
+	out, err := c.Output()
+	if err != nil {
+		return "", sshErr(err, errb.Bytes())
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // arrivalLogin is the login a moved session resumes under here: the one of the same name when ym knows whose it is, else the first
@@ -451,7 +628,8 @@ func moveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 }
 
 func arriveCmd() *cobra.Command {
-	return &cobra.Command{
+	var status string
+	cmd := &cobra.Command{
 		Use:    "arrive <dir>",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
@@ -469,7 +647,11 @@ func arriveCmd() *cobra.Command {
 			if !ok {
 				return errors.New("ym's launcher is unavailable")
 			}
-			msg, err := l.arrive(args[0])
+			arrive := l.arrive
+			if status != "" {
+				arrive = func(key string) (string, error) { return l.arrival(key, status) }
+			}
+			msg, err := arrive(args[0])
 			if err != nil {
 				return err
 			}
@@ -477,4 +659,6 @@ func arriveCmd() *cobra.Command {
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&status, "status", "", "say whether the move with this token arrived, given its key, and bar it from arriving later if not")
+	return cmd
 }

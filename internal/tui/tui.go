@@ -306,6 +306,25 @@ type doneMsg struct {
 	err     error
 }
 
+// moveMsg is a line of a move's progress, or with done its outcome.
+type moveMsg struct {
+	line string
+	err  error
+	done bool
+	ch   <-chan moveMsg
+}
+
+func waitMove(ch <-chan moveMsg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return nil
+		}
+		msg.ch = ch
+		return msg
+	}
+}
+
 type adoptedMsg struct {
 	target core.Target
 	err    error
@@ -593,6 +612,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.message = msg.from + " is now " + msg.to
 		return m, m.refresh(false)
+	case moveMsg:
+		if !msg.done {
+			m.message = msg.line
+			return m, waitMove(msg.ch)
+		}
+		return m.Update(doneMsg{msg.line, msg.err})
 	case doneMsg:
 		if msg.err != nil {
 			m.message = "error: " + msg.err.Error()
@@ -1958,7 +1983,13 @@ func (m Model) pickKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.moveHosts = nil
 			mv := m.core.Launches.(core.Mover)
 			m.message = "moving " + core.Short(ref) + " to " + m.hostTag(host) + " once it sits idle…"
-			return m, m.do(func() (string, error) { return mv.Move(ref, host, nil) })
+			ch := make(chan moveMsg, 16)
+			go func() {
+				out, err := mv.Move(ref, host, func(s string) { ch <- moveMsg{line: "moving " + core.Short(ref) + ": " + s, ch: ch} })
+				ch <- moveMsg{line: out, err: err, done: true}
+				close(ch)
+			}()
+			return m, waitMove(ch)
 		}
 		return m, m.focus(m.targets[m.cursor2])
 	}

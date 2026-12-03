@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,9 @@ func moveAndCheck(t *testing.T, cloned bool) {
 
 	wt := launch.WorktreePath(repo, "task")
 	git(t, repo, "worktree", "add", "-q", "-b", "task", wt)
+	git(t, wt, "commit", "-q", "--allow-empty", "-m", "pushed, then its branch deleted on origin")
+	git(t, wt, "push", "-q", "origin", "task")
+	git(t, base, "--git-dir=origin.git", "branch", "-q", "-D", "task")
 	git(t, wt, "commit", "-q", "--allow-empty", "-m", "unpushed work")
 	plant(t, wt, "notes.txt", "half done")
 	talk := strings.Join([]string{
@@ -70,6 +74,7 @@ func moveAndCheck(t *testing.T, cloned bool) {
 		t.Fatal(err)
 	}
 	ended, _ := from.records.Find(rec.Key)
+	ended.Arrival = "token"
 	pack, err := packMove(ended)
 	if err != nil {
 		t.Fatal(err)
@@ -96,8 +101,11 @@ func moveAndCheck(t *testing.T, cloned bool) {
 		t.Errorf("uncommitted file holds %q", got)
 	}
 	log, _ := exec.Command("git", "-C", moved, "log", "--format=%s").Output()
-	if !strings.Contains(string(log), "unpushed work") {
-		t.Errorf("the unpushed commit did not come along: %s", log)
+	if !strings.Contains(string(log), "unpushed work") || !strings.Contains(string(log), "branch deleted on origin") {
+		t.Errorf("a commit origin does not hold did not come along: %s", log)
+	}
+	if got, err := to.arrival(rec.Key, "token"); got != arrivedState || err != nil {
+		t.Errorf("asked after a lost connection, the other host says %q %v, want %s", got, err, arrivedState)
 	}
 	now := readFile(t, filepath.Join(claude.ProjectDir(claude.New().Dir, moved), "s1.jsonl"))
 	if strings.Contains(now, wt+`"`) || strings.Contains(now, wt+"/") || !strings.Contains(now, `"cwd":"`+moved+`"`) || !strings.Contains(now, moved+"/notes.txt") {
@@ -120,5 +128,61 @@ func moveAndCheck(t *testing.T, cloned bool) {
 	}
 	if _, err := os.Stat(moved); err == nil {
 		t.Errorf("%s stayed after its kill", moved)
+	}
+}
+
+func TestAnArrivalTheLeavingHostGaveUpOnNeverLands(t *testing.T) {
+	base := t.TempDir()
+	to := testLauncher(t, base)
+	dir := t.TempDir()
+	meta, _ := json.Marshal(moving{Record: launch.Record{Key: "k", Harness: "claude", Arrival: "t1"}})
+	writeFile(t, filepath.Join(dir, movingFile), string(meta))
+	if got, err := to.arrival("k", "t1"); got != absentState || err != nil {
+		t.Fatalf("before it arrived: %q %v", got, err)
+	}
+	if _, err := to.arrive(dir); err == nil || !strings.Contains(err.Error(), "gave up") {
+		t.Fatalf("an arrival the leaving host gave up on went ahead: %v", err)
+	}
+	if _, ok := to.records.Find("k"); ok {
+		t.Fatal("it left a record behind")
+	}
+}
+
+func TestMoveLeavesASessionItCannotCarryWhole(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, rec *launch.Record)
+		want  string
+	}{
+		{"already moved", func(t *testing.T, rec *launch.Record) { rec.Moved, rec.Landed = "elsewhere", time.Now() }, "lives on elsewhere"},
+		{"a repository inside its worktree", func(t *testing.T, rec *launch.Record) {
+			git(t, rec.Worktree.Path, "init", "-q", "inner")
+			plant(t, filepath.Join(rec.Worktree.Path, "inner"), "f.txt", "x")
+		}, "cannot carry"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base, _ := filepath.EvalSymlinks(t.TempDir())
+			repo := filepath.Join(base, "repo")
+			git(t, base, "init", "-q", "-b", "main", repo)
+			git(t, repo, "commit", "-q", "--allow-empty", "-m", "root")
+			wt := launch.WorktreePath(repo, "task")
+			git(t, repo, "worktree", "add", "-q", "-b", "task", wt)
+			l := testLauncher(t, base)
+			rec := launch.Record{Key: "repo-wt-task", Harness: "claude", Session: "s1", Started: time.Now(),
+				Worktree: launch.Worktree{Path: wt, Branch: "task", GitDir: filepath.Join(repo, ".git")}}
+			c.setup(t, &rec)
+			if err := l.records.Save(rec); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.leave(rec.Key, "there", nil); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("leave = %v, want a refusal saying %q", err, c.want)
+			}
+			if now, _ := l.records.Find(rec.Key); now.IsLanded() != rec.IsLanded() {
+				t.Error("the refused move still ended the session")
+			}
+			if _, err := os.Stat(wt); err != nil {
+				t.Errorf("the refused move removed the worktree: %v", err)
+			}
+		})
 	}
 }
