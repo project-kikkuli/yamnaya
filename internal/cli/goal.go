@@ -102,7 +102,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "run the manager, and the goal's verifiers, on codex instead of claude")
 	cmd.Flags().StringVar(&under, "under", "", "chief the goal's manager reports to, or host/chief on another host (default: the calling chief, else you)")
 	cmd.Flags().StringVar(&name, "name", "", "the goal's name, kebab-case, with a numeric suffix if it is in use (default: a short name made from the ask)")
-	cmd.Flags().StringVar(&host, "host", "", "start the goal on this host, by name or @nickname, in the repository --repo names there; one ym reaches only through relays gets it when it next syncs")
+	cmd.Flags().StringVar(&host, "host", "", "start the goal on this host, by name, @nickname or owner, in the repository --repo names there; one ym reaches only through relays gets it when it next syncs")
 	cmd.AddCommand(goalListCmd(hosts), goalShowCmd(hosts), goalDoneCmd(with), goalVerdictCmd(with), goalArtifactCmd(with), goalSendCmd(hosts),
 		goalRelaunchCmd(hosts), goalAckCmd(hosts), goalCloseCmd(hosts), goalAuthorityCmd(with), goalUpdateCmd(with), goalWakeCmd(with), goalFeedCmd(hosts), goalEventCmd(hosts),
 		goalBindCmd(with), goalResumeCmd(with), goalAssignCmd(with), goalAssignmentsCmd(with), goalReportCmd(with), goalAcceptCmd(with), goalSteerCmd(hosts), goalAdoptCmd(with), goalContextCmd(hosts), goalBriefCmd(with), goalPRCmd(hosts), goalRenameCmd(hosts))
@@ -929,7 +929,7 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&host, "host", "", "host to launch on (default: the board's selected host)")
+	cmd.Flags().StringVar(&host, "host", "", "host to launch on, owner for the host the owner sits at (default: the board's selected host)")
 	cmd.Flags().StringVar(&repo, "repo", "", "optional repository the chief can access; its session runs in a coordination workspace")
 	cmd.Flags().StringVar(&remit, "remit", "", "what the chief oversees, in your words")
 	cmd.Flags().StringVar(&over, "over", "", "managers, goals or chiefs it starts over, comma separated")

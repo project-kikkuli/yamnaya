@@ -41,6 +41,7 @@ func ownerHostCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobr
 				}
 			}
 			fmt.Fprintln(out, ownerLine(e.core))
+			fmt.Fprintln(out, ownerRefLine(e.core))
 			return nil
 		}),
 	}
@@ -79,6 +80,14 @@ func ownerLine(c *core.Core) string {
 		return fmt.Sprintf("the owner sits at %s, which carries this host's relays; ym owner-host sets it", at)
 	}
 	return "the owner sits here, as no host carries this one's relays; ym owner-host sets it"
+}
+
+// ownerRefLine says where --host owner starts work.
+func ownerRefLine(c *core.Core) string {
+	if at := c.OwnerAt(); at != "" {
+		return "--host " + core.OwnerRef + " starts work on " + at
+	}
+	return "--host " + core.OwnerRef + " starts work here, on " + c.SelfName()
 }
 
 // printVersions says which ym build each host this one trades relays with runs, and how the last push of this one's went.

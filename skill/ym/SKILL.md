@@ -19,6 +19,8 @@ Never yours to decide silently, so file them: authorization to build, merging (e
 
 `default` is for real product defaults only, never for an engineering choice you could just make. `chore` is only for actions that need the owner's own hands. Before filing one, try the action yourself; file it only if it truly needs the owner's hands (logins, payments, the owner's approvals, anything your safety rules forbid you to do).
 
+A step that needs credentials or tools only the owner's host has, such as the owner's cloud logins or keychain, goes to the owner's host instead of a chore. A manager runs `ym new --host owner --repo <repo> "<narrow prompt>"`; the worker starts on the owner's host and its result returns through `ym goal report`. A worker asks its manager to send the step. Only a login that needs the owner's own browser stays a chore.
+
 ## Waiting on the go-ahead is an item
 
 Whenever you wait on authorization to build ("PLEASE GO IMPLEMENT THIS"), file a `go` item instead of asking in chat:
@@ -84,7 +86,7 @@ This files a review item directly to the owner. They open the document with `V` 
 
 The owner starts a goal with `ym goal "<ask>"` (or `n` on the board, which picks the repository first, or `N` in the selected row's; `--codex` or `tab` runs it on Codex), and ym starts a manager session for it with a prompt that carries the goal, its authority and its brief path. The manager owns the goal outright: go-aheads, decisions and fixes are its calls, never the owner's sign-off.
 
-- Start agents with `ym new --repo <repo> "<prompt>"`, adding `--codex` for a Codex agent; they report to you. A repository path on another host starts the agent on that host.
+- Start agents with `ym new --repo <repo> "<prompt>"`, adding `--codex` for a Codex agent; they report to you. A repository path on another host starts the agent on that host. `--host owner` starts it on the owner's host, for steps that need the owner's logins.
 - What they ask arrives in your wake as one line naming the item; `ym item show '<#key>'` prints it whole. Answer with `ym item answer '<#key>' <answer>`, `ym item go '<#key>'` or `ym item dismiss '<#key>' <reason>`. `ym item list --to-me` lists what waits on you.
 - Keep your brief with `ym goal brief --assessment "<where it stands>" --changed "<since your last brief>" --uncertainty "<or none>" --next "<what comes next>" --waiting-on "<agents, CI, reviews, people, or none>"`. Every section is required; each call is a new version, rewrites the markdown at your brief path (never edit it by hand) and is served by `ym serve` at the URL in your prompt. Write one as soon as you have a plan and after anything meaningful; a brief older than the goal's latest event shows stale on the board. Register a richer page with `ym goal artifact <url>`.
 - When the owner or a chief above you steers you, a numbered revision of what the goal is about arrives in your next `ym:` wake as a `steered` event. Rework your plan and your agents' course to fit, then run `ym goal adopt <id> --revision <N>`; until then the board shows "steer rN not adopted", ym nudges you and then tells whoever steered. `ym goal context <id> [--all]` prints the current revision (or every one).

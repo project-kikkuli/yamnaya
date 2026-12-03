@@ -3,6 +3,7 @@ package core
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -47,17 +48,35 @@ func (c *Core) OwnerAt() string {
 	if c.Store == nil {
 		return ""
 	}
-	host, set, err := c.Store.OwnerHost()
+	return c.Store.ownerAt()
+}
+
+func (s *Store) ownerAt() string {
+	host, set, err := s.OwnerHost()
 	if err == nil && set {
-		if host == c.SelfName() {
+		if host == s.selfName() {
 			return ""
 		}
 		return host
 	}
-	if r, err := c.Store.RelaySelf(); err == nil {
+	if r, err := s.RelaySelf(); err == nil {
 		return r.Courier
 	}
 	return ""
+}
+
+// OwnerRef is the --host name that stands for the host the owner sits at, wherever a host is named.
+const OwnerRef = "owner"
+
+// ownerHostFor is the host the owner sits at, named in full, when ref is OwnerRef.
+func (s *Store) ownerHostFor(ref string) (string, bool) {
+	if !strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(ref), "@"), OwnerRef) {
+		return "", false
+	}
+	if at := s.ownerAt(); at != "" {
+		return at, true
+	}
+	return s.selfName(), true
 }
 
 // ownerSetHere reports whether ym owner-host made this host the owner's.

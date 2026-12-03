@@ -446,7 +446,7 @@ func moveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 			return nil
 		}),
 	}
-	cmd.Flags().StringVar(&host, "host", "", "the host to resume it on, by name or nickname")
+	cmd.Flags().StringVar(&host, "host", "", "the host to resume it on, by name, nickname or owner")
 	return cmd
 }
 

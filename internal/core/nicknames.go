@@ -73,6 +73,9 @@ func (s *Store) RouteHost(ref string) (string, error) {
 			return h, nil
 		}
 	}
+	if h, ok := s.ownerHostFor(ref); ok {
+		return h, nil
+	}
 	return "", fmt.Errorf("ym does not route to a host named %s: %w", ref, ErrNotFound)
 }
 
@@ -146,7 +149,11 @@ func (s *Store) ResolveHost(ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return resolveHost(ref, nicks)
+	h, err := resolveHost(ref, nicks)
+	if owner, ok := s.ownerHostFor(ref); ok && err != nil {
+		return owner, nil
+	}
+	return h, err
 }
 
 // ResolveShownHost is ResolveHost among the hosts the board shows.

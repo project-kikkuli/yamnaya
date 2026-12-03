@@ -482,7 +482,11 @@ func (s *Store) setRelaySelf(r RelaySelf) error {
 
 // SelfName is what other hosts call this one: the name the host carrying its relays gave it, else its own host name.
 func (c *Core) SelfName() string {
-	if r, err := c.Store.RelaySelf(); err == nil && r.Name != "" {
+	return c.Store.selfName()
+}
+
+func (s *Store) selfName() string {
+	if r, err := s.RelaySelf(); err == nil && r.Name != "" {
 		return r.Name
 	}
 	return osHostName()

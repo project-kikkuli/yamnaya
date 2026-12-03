@@ -104,3 +104,42 @@ func TestOwnerHostHearsThePoolEachHostHolds(t *testing.T) {
 		t.Errorf("a heard pools %v, want b's pool-1 and c holding none", heard)
 	}
 }
+
+func TestWorkSentToTheOwnersHostStartsThereAndReportsBack(t *testing.T) {
+	f := newFleet(t)
+	if got, err := f.a.core.Store.RouteHost("owner"); err != nil || got != "a" {
+		t.Fatalf("the owner's host routes owner to %q, %v", got, err)
+	}
+	to, err := f.b.core.Store.RouteHost("@owner")
+	if err != nil || to != "a" {
+		t.Fatalf("a carried host routes owner to %q, %v", to, err)
+	}
+	g, m := f.b.goal(t, "needs the owner's login", "/repo/app")
+	if _, err := f.b.core.StartNew(NewLaunch{Host: to, Parent: m.Session, Repo: "app", Prompt: "check the login", Session: "owner-worker", Source: "owner:1"}); err != nil {
+		t.Fatal(err)
+	}
+	syncWork(t, f)
+	if len(f.a.launches.starts) != 1 {
+		t.Fatalf("the owner's host started %d workers", len(f.a.launches.starts))
+	}
+	assignments, err := f.b.core.Store.Assignments(g.ID)
+	if err != nil || len(assignments) != 1 {
+		t.Fatalf("assignments %+v %v", assignments, err)
+	}
+	if _, err := f.a.core.ReportAssignment("owner-worker", assignments[0].ID, "role is EngUser"); err != nil {
+		t.Fatal(err)
+	}
+	syncWork(t, f)
+	if got, _ := f.b.core.Store.Assignments(g.ID); got[0].Report == 0 {
+		t.Fatalf("the report did not reach the manager: %+v", got)
+	}
+	if self, _ := f.a.core.Store.RelaySelf(); self.Courier != "" || self.Name != "a" {
+		t.Fatalf("work from a carried host made the owner's host %+v", self)
+	}
+	if err := f.b.core.Store.SetOwnerHost(""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.b.core.Store.RouteHost("owner"); got != "b" {
+		t.Fatalf("a host ym owner-host made the owner's routes owner to %q", got)
+	}
+}

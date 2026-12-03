@@ -49,7 +49,7 @@ func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *co
 		fmt.Fprintln(cmd.OutOrStdout(), message)
 		return nil
 	})}
-	move.Flags().StringVar(&host, "host", "", "host to start the request on, by name or nickname")
+	move.Flags().StringVar(&host, "host", "", "host to start the request on, by name, nickname or owner")
 	move.MarkFlagRequired("host")
 	target := &cobra.Command{Use: "target [host|here]", Short: "Show, or set, the host ym new and goal managers launch on when none is named", Args: cobra.MaximumNArgs(1), RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
 		if len(args) == 1 {
