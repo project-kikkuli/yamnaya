@@ -10,7 +10,7 @@ import (
 
 func TestConfirmedDeliveryAndExplicitAcknowledgementHaveSeparateClocks(t *testing.T) {
 	w := newOrgWorld(t)
-	_, m := w.goal(t, "repair importer", "/repo/august")
+	_, m := w.goal(t, "repair importer", "/repo/app")
 	calls := 0
 	w.core.BackgroundSend = func(Live, string) error { calls++; return nil }
 	if err := w.core.RequestDirective(m.Session, "Repair parser"); err != nil {
@@ -54,7 +54,7 @@ func TestUnknownDeliveryDoesNotReplayOrStarveDifferentActualWork(t *testing.T) {
 	for _, state := range []string{"uncertain", "claimed", "sent", "blocked"} {
 		t.Run(state, func(t *testing.T) {
 			w := newOrgWorld(t)
-			_, m := w.goal(t, "repair importer", "/repo/august")
+			_, m := w.goal(t, "repair importer", "/repo/app")
 			if err := w.core.RequestDirective(m.Session, "First actual request"); err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestUnknownDeliveryDoesNotReplayOrStarveDifferentActualWork(t *testing.T) {
 
 func TestTransportFailureReachesTheResponsibleManagerOnceWithoutOwnerChores(t *testing.T) {
 	w := newOrgWorld(t)
-	_, m := w.goal(t, "repair importer", "/repo/august")
+	_, m := w.goal(t, "repair importer", "/repo/app")
 	chief := w.chief(t, "platform", m.ID)
 	w.core.BackgroundSend = func(s Live, _ string) error {
 		if s.Key() == m.Session {
@@ -136,7 +136,7 @@ func TestTransportFailureReachesTheResponsibleManagerOnceWithoutOwnerChores(t *t
 
 func TestEndedGoalRetiresOldControlAndItsGenericRecoveryChore(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "repair importer", "/repo/august")
+	g, m := w.goal(t, "repair importer", "/repo/app")
 	if err := w.core.RequestDirective(m.Session, "Repair parser"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestEndedGoalRetiresOldControlAndItsGenericRecoveryChore(t *testing.T) {
 
 func TestActualWakeIncludesBoundedQuietWorkerEvidenceWithoutCreatingTurns(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "repair importer", "/repo/august")
+	g, m := w.goal(t, "repair importer", "/repo/app")
 	old := w.clock
 	for n := range 8 {
 		id := fmt.Sprintf("worker%d", n)
@@ -214,7 +214,7 @@ func TestActualWakeIncludesBoundedQuietWorkerEvidenceWithoutCreatingTurns(t *tes
 
 func TestReceiverAcknowledgementDuringSendKeepsDeliveryEvidence(t *testing.T) {
 	w := newOrgWorld(t)
-	_, m := w.goal(t, "repair importer", "/repo/august")
+	_, m := w.goal(t, "repair importer", "/repo/app")
 	if err := w.core.RequestDirective(m.Session, "Repair parser"); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestConfirmedDeliveryIsNotReissuedWhenTheManagerMoves(t *testing.T) {
 	for _, target := range []string{"new-local-session", "box/new-remote-session"} {
 		t.Run(target, func(t *testing.T) {
 			w := newOrgWorld(t)
-			_, m := w.goal(t, "repair importer", "/repo/august")
+			_, m := w.goal(t, "repair importer", "/repo/app")
 			sends := 0
 			w.core.BackgroundSend = func(Live, string) error { sends++; return nil }
 			if err := w.core.RequestDirective(m.Session, "Repair parser"); err != nil {

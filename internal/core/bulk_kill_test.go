@@ -11,7 +11,7 @@ import (
 
 func TestBulkKillReviewsDescendantsAndDoesNotKillThemTwice(t *testing.T) {
 	w := newOrgWorld(t)
-	_, m := w.goal(t, "ship importer", "/repo/august")
+	_, m := w.goal(t, "ship importer", "/repo/app")
 	w.spawn("worker", m.Session)
 	w.spawn("nested", "worker")
 	w.spawn("other", "")
@@ -36,7 +36,7 @@ func TestBulkKillReviewsDescendantsAndDoesNotKillThemTwice(t *testing.T) {
 
 func TestBulkKillRejectsNewDescendantsBeforeStoppingAnything(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "ship importer", "/repo/august")
+	g, m := w.goal(t, "ship importer", "/repo/app")
 	w.spawn("worker", m.Session)
 	p, err := w.core.PlanKillSelection(w.board(t), []string{"node:" + m.ID})
 	if err != nil {
@@ -54,7 +54,7 @@ func TestBulkKillRejectsNewDescendantsBeforeStoppingAnything(t *testing.T) {
 
 func TestBulkChiefKillLeavesReportsRunning(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "ship importer", "/repo/august")
+	g, m := w.goal(t, "ship importer", "/repo/app")
 	chief := w.chief(t, "data", m.ID)
 	p, err := w.core.PlanKillSelection(w.board(t), []string{"node:" + chief.ID})
 	if err != nil {
@@ -161,7 +161,7 @@ func TestBulkKillKeepsCollidingSessionIDsOnTheirSelectedHosts(t *testing.T) {
 func TestRemoteBulkKillRechecksDestinationBeforeAnyEffects(t *testing.T) {
 	origin := newOrgWorld(t)
 	destination := newOrgWorld(t)
-	g, m := destination.goal(t, "ship importer", "/repo/august")
+	g, m := destination.goal(t, "ship importer", "/repo/app")
 	destination.spawn("worker", m.Session)
 	remotes := &bulkTestRemotes{t: t, worlds: map[string]*orgWorld{"box": destination}}
 	origin.core.Remotes = remotes

@@ -11,7 +11,7 @@ import (
 
 func TestLegacyQuietAlertsClearWithoutReplayingTheirNotifications(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "ship the importer", "/repo/august")
+	g, m := w.goal(t, "ship the importer", "/repo/app")
 	g.State, g.Evidence = GoalStuck, quietEvidence+"nothing moved"
 	if err := w.core.Store.SaveGoal(g); err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestLegacyQuietAlertsClearWithoutReplayingTheirNotifications(t *testing.T) 
 
 func TestWorkerReportsAdvanceObservedMovementOnceEvenWithoutALiveWorker(t *testing.T) {
 	w := newOrgWorld(t)
-	g, _ := w.goal(t, "ship the importer", "/repo/august")
+	g, _ := w.goal(t, "ship the importer", "/repo/app")
 	w.clock = w.clock.Add(time.Hour)
 	at := w.clock
 	if _, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "assignment worker terminal report: importer tests passed", "report"); err != nil {
@@ -88,7 +88,7 @@ func TestLegacySyntheticMovementIsReplacedByAvailableEvidence(t *testing.T) {
 	for _, ended := range []bool{false, true} {
 		t.Run(map[bool]string{false: "active", true: "done"}[ended], func(t *testing.T) {
 			w := newOrgWorld(t)
-			g, m := w.goal(t, "ship the importer", "/repo/august")
+			g, m := w.goal(t, "ship the importer", "/repo/app")
 			w.clock = w.clock.Add(time.Hour)
 			report, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "worker report: importer handles CSV", "report")
 			if err != nil {
@@ -129,7 +129,7 @@ func TestLegacySyntheticMovementIsReplacedByAvailableEvidence(t *testing.T) {
 
 func TestObservedWorkerActivitySurvivesItsDisappearance(t *testing.T) {
 	w := newOrgWorld(t)
-	g, m := w.goal(t, "ship the importer", "/repo/august")
+	g, m := w.goal(t, "ship the importer", "/repo/app")
 	w.spawn("worker", m.Session)
 	w.clock = w.clock.Add(time.Hour)
 	at := w.clock
@@ -176,7 +176,7 @@ func TestOldGoalSchemaAddsAnUnseededObservationClock(t *testing.T) {
 
 func TestObservedEventClockKeepsFractionalSecondOrdering(t *testing.T) {
 	w := newOrgWorld(t)
-	g, _ := w.goal(t, "ship the importer", "/repo/august")
+	g, _ := w.goal(t, "ship the importer", "/repo/app")
 	w.clock = w.clock.Add(time.Hour).Truncate(time.Second)
 	if _, _, err := w.core.RecordGoalEvent(g.ID, EventFinished, "first report", "first"); err != nil {
 		t.Fatal(err)
