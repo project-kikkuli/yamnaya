@@ -161,7 +161,8 @@ func awaitControl(ctx context.Context, socket string, done <-chan struct{}, limi
 		case <-deadline.C:
 			return nil, errors.New("native Codex control socket did not become ready")
 		case <-ticker.C:
-			if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+			// Codex may leave a link to its shared daemon's socket there instead of binding its own.
+			if info, err := os.Stat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
 				continue
 			}
 			if err := os.Chmod(socket, 0600); err != nil {

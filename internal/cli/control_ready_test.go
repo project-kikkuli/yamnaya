@@ -18,9 +18,11 @@ func TestTheControlWaitsForTheNativeServerToListenOnTheSocketItBound(t *testing.
 		name    string
 		listen  time.Duration
 		exits   bool
+		linked  bool
 		wantErr string
 	}{
 		{name: "listening a moment after it binds", listen: 200 * time.Millisecond},
+		{name: "a link to the shared daemon's socket", listen: 200 * time.Millisecond, linked: true},
 		{name: "bound and never listening", listen: -1, wantErr: "did not become ready"},
 		{name: "exiting before it listens", listen: -1, exits: true, wantErr: errControlExited.Error()},
 	} {
@@ -30,12 +32,18 @@ func TestTheControlWaitsForTheNativeServerToListenOnTheSocketItBound(t *testing.
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { os.RemoveAll(dir) })
-			socket := filepath.Join(dir, "s")
+			socket, bound := filepath.Join(dir, "s"), filepath.Join(dir, "s")
+			if c.linked {
+				bound = filepath.Join(dir, "daemon")
+				if err := os.Symlink(bound, socket); err != nil {
+					t.Fatal(err)
+				}
+			}
 			fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: socket}); err != nil {
+			if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: bound}); err != nil {
 				t.Fatal(err)
 			}
 			file := os.NewFile(uintptr(fd), socket)

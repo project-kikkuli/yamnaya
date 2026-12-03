@@ -121,7 +121,7 @@ func TestSupervisorUsesNativeToolOutputAndRequiresIdleThread(t *testing.T) {
 	}
 }
 
-func TestControlConnectionRejectsNonPrivateAndSymlinkEndpoints(t *testing.T) {
+func TestControlConnectionAdmitsOnlyTheOwnersPrivateSocket(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "ym-rpc-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -139,14 +139,30 @@ func TestControlConnectionRejectsNonPrivateAndSymlinkEndpoints(t *testing.T) {
 	if _, err := ConnectControl(path); !errors.Is(err, ErrNoControl) {
 		t.Fatalf("public endpoint admitted: %v", err)
 	}
-	if err := os.Chmod(path, 0600); err != nil {
-		t.Fatal(err)
-	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(path, link); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ConnectControl(link); !errors.Is(err, ErrNoControl) {
-		t.Fatalf("symlink admitted: %v", err)
+		t.Fatalf("link to a public endpoint admitted: %v", err)
 	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		r.ReadString('\n')
+		conn.Write([]byte(`{"id":1,"result":{}}` + "\n"))
+		r.ReadString('\n')
+	}()
+	c, err := ConnectControl(link)
+	if err != nil {
+		t.Fatalf("link to the owner's private socket, as Codex's shared daemon leaves one, refused: %v", err)
+	}
+	c.Close()
 }

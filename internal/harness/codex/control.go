@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/project-kikkuli/yamnaya/internal/core"
@@ -28,8 +29,9 @@ func ConnectControl(path string) (*ControlClient, error) {
 	if path == "" {
 		return nil, ErrNoControl
 	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 {
+	// Codex may link the path to its shared daemon's socket, so the socket it reaches must be the owner's own and private.
+	info, err := os.Stat(path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 || !ownSocket(info.Sys()) {
 		return nil, fmt.Errorf("%w: socket unavailable or not private", ErrNoControl)
 	}
 	conn, err := net.DialTimeout("unix", path, 3*time.Second)
@@ -205,4 +207,9 @@ func (c *ControlClient) readLine() ([]byte, error) {
 		}
 		return line, err
 	}
+}
+
+func ownSocket(sys any) bool {
+	st, ok := sys.(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }
