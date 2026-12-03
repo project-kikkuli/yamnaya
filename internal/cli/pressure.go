@@ -55,12 +55,12 @@ func watchPressure(ctx context.Context, l launcher, pool slot.Pool, w io.Writer)
 		if err != nil {
 			return err
 		}
-		before := state.Line(held)
+		before := throttleKey(state, held)
 		if held, err = pool.Held(); err != nil {
 			return err
 		}
 		defer func() {
-			if after := state.Line(held); after != before {
+			if after := throttleKey(state, held); after != before {
 				fmt.Fprintln(w, "overload:", state.Status(held))
 			}
 		}()
@@ -108,6 +108,12 @@ func watchPressure(ctx context.Context, l launcher, pool slot.Pool, w io.Writer)
 		case <-tick.C:
 		}
 	}
+}
+
+// throttleKey is the throttle's line without how many jobs it lowered, which moves every sample.
+func throttleKey(s pressure.State, held int) string {
+	s.Changed = nil
+	return s.Line(held)
 }
 
 func recordPressureNotices(c *core.Core, state *pressure.State, dir string, held int) error {

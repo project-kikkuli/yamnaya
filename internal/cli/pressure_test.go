@@ -74,3 +74,28 @@ func TestAppServerJobsKeepTheirGoalWhenTheirAgentPaneExits(t *testing.T) {
 		t.Fatal(sessions, dirs)
 	}
 }
+
+func TestServeLogsTheThrottleOnlyWhenItsStateChanges(t *testing.T) {
+	jobs := func(n int) []pressure.Change { return make([]pressure.Change, n) }
+	holding := pressure.State{Active: true, Holding: true, Cause: "memory", Changed: jobs(3)}
+	more := holding
+	more.Changed = jobs(9)
+	recovering := pressure.State{Active: true, Cause: "memory", Changed: jobs(3)}
+	for _, c := range []struct {
+		name        string
+		before, now pressure.State
+		heldBefore  int
+		heldNow     int
+		wantLogged  bool
+	}{
+		{"more jobs lowered", holding, more, 1, 1, false},
+		{"another slot held", holding, holding, 1, 2, true},
+		{"holding stops", holding, recovering, 1, 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if logged := throttleKey(c.before, c.heldBefore) != throttleKey(c.now, c.heldNow); logged != c.wantLogged {
+				t.Fatalf("logged %t, want %t", logged, c.wantLogged)
+			}
+		})
+	}
+}
