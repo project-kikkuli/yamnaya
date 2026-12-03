@@ -23,13 +23,15 @@ type Bundle struct {
 	Digest string        `json:"digest"`
 }
 
-// PooledLogin is one login as its harness stores it on disk; Account is a Claude login's oauthAccount, which names it.
+// PooledLogin is one login as its harness stores it on disk; Account is a Claude login's oauthAccount, which names it. Default is
+// the owner's host's default login, which every host also takes as its own default.
 type PooledLogin struct {
 	Harness string          `json:"harness"`
 	ID      string          `json:"id"`
 	Label   string          `json:"label"`
 	Auth    json.RawMessage `json:"auth"`
 	Account json.RawMessage `json:"account,omitempty"`
+	Default bool            `json:"default,omitempty"`
 }
 
 // RulesFile is a file under the home directory, by its path relative to home.
@@ -122,7 +124,7 @@ func loginPool(ps []Profile) []PooledLogin {
 		accounts[account] = true
 		l.Harness, l.ID, l.Label = p.Harness, p.ID, p.Label
 		if l.ID == "default" {
-			l.ID, l.Label = slug(email), email
+			l.ID, l.Label, l.Default = slug(email), email, true
 		}
 		if l.ID != "" {
 			out = append(out, l)
@@ -298,6 +300,9 @@ func Apply(dir, home string, b Bundle) error {
 	if err != nil {
 		return err
 	}
+	if err := applyDefaults(dir, b); err != nil {
+		return err
+	}
 	for _, f := range b.Rules {
 		if err := Write(filepath.Join(home, f.Path), f.Content); err != nil {
 			return err
@@ -307,6 +312,59 @@ func Apply(dir, home string, b Bundle) error {
 		}
 	}
 	return Write(digestPath(dir), []byte(b.Digest+"\n"))
+}
+
+// applyDefaults makes this host's default login of each harness the owner's host's default one.
+func applyDefaults(dir string, b Bundle) error {
+	ps, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	for _, l := range b.Logins {
+		if !l.Default {
+			continue
+		}
+		p, err := Find(ps, l.Harness, "default")
+		if err != nil {
+			return err
+		}
+		if l.Harness == "codex" {
+			if err := Write(filepath.Join(p.Root, "auth.json"), l.Auth); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := takeClaudeLogin(p, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takeClaudeLogin replaces p's Claude login with l's, keeping the MCP logins p's store holds.
+func takeClaudeLogin(p Profile, l PooledLogin) error {
+	s := storeOf(p)
+	old, inKeychain, err := s.read()
+	if err != nil {
+		return err
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(l.Auth, &sent); err != nil {
+		return fmt.Errorf("pooled login %s/%s: %w", l.Harness, l.ID, err)
+	}
+	doc := map[string]json.RawMessage{}
+	if old != nil {
+		json.Unmarshal(old, &doc)
+	}
+	doc["claudeAiOauth"] = sent["claudeAiOauth"]
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if err := s.write(out, inKeychain); err != nil {
+		return err
+	}
+	return keepAccount(claudeConfigPath(p), l.Account)
 }
 
 func loginFile(harness string) string {

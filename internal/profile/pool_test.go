@@ -349,3 +349,52 @@ func TestHeldLocksStayFreshAndAreNeverRemovedOnceTakenOver(t *testing.T) {
 		t.Fatal("released a lock another process holds")
 	}
 }
+
+func TestOwnersDefaultLoginsBecomeEveryHostsDefaultAsOneAccount(t *testing.T) {
+	src := isolated(t)
+	noKeychain(t)
+	home := t.TempDir()
+	claudeLogin(t, os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), ".claude.json"), "me", "rt-claude-secret", time.Now().Add(7*time.Hour))
+	codexLogin(t, os.Getenv("CODEX_HOME"), "u1", "me@example.com", "rt-codex-secret", time.Now().Add(240*time.Hour))
+	b, err := BuildBundle(src, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, _ := Load(src)
+
+	dst := isolated(t)
+	hostClaude := os.Getenv("CLAUDE_CONFIG_DIR")
+	write(t, filepath.Join(hostClaude, ".credentials.json"), `{"mcpOAuth":{"box":"host-mcp"}}`)
+	write(t, filepath.Join(hostClaude, ".claude.json"), `{"numStartups":9}`)
+	if err := Apply(dst, t.TempDir(), b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"claude", "codex"} {
+		mine, _ := Find(source, h, "")
+		def, _ := Find(got, h, "")
+		if def.Account == "" || def.Account != mine.Account || def.Root == mine.Root {
+			t.Fatalf("host %s default %q is not the owner's default %q", h, def.Account, mine.Account)
+		}
+		same := 0
+		for _, p := range got {
+			if p.Harness == h && p.Account == def.Account {
+				same++
+			}
+		}
+		if same != 2 {
+			t.Fatalf("%s: %d profiles carry the owner's default account, want the default and its pooled id", h, same)
+		}
+	}
+	creds, _ := os.ReadFile(filepath.Join(hostClaude, ".credentials.json"))
+	auth, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json"))
+	if strings.Contains(string(creds)+string(auth), "secret") || !strings.Contains(string(creds), "host-mcp") || !strings.Contains(string(creds), "at-me") {
+		t.Fatalf("host default logins carry a refresh token or lost the host's MCP logins: %s", creds)
+	}
+	if cfg, _ := os.ReadFile(filepath.Join(hostClaude, ".claude.json")); !strings.Contains(string(cfg), "numStartups") {
+		t.Fatalf("host config lost its own keys: %s", cfg)
+	}
+}
