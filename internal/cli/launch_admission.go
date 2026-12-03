@@ -13,10 +13,7 @@ import (
 	"github.com/project-kikkuli/yamnaya/internal/slot"
 )
 
-var (
-	machineLoad   = slot.Load
-	machineMemory = (*pressure.Meter).Read
-)
+var machineMemory = (*pressure.Meter).Read
 
 func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 	var mu sync.Mutex
@@ -32,10 +29,6 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 		if err != nil {
 			return &core.LaunchDeferred{Reason: "cannot read machine capacity: " + err.Error()}
 		}
-		load, err := machineLoad()
-		if err != nil {
-			return &core.LaunchDeferred{Reason: "cannot read processor load: " + err.Error()}
-		}
 		throttle, err := pressure.ReadThrottle(pool.Dir)
 		if err != nil {
 			return &core.LaunchDeferred{Reason: "cannot read machine throttle: " + err.Error()}
@@ -45,8 +38,9 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 			return &core.LaunchDeferred{Reason: "cannot read ym's share of the machine: " + err.Error()}
 		}
 		reading := sampled.Reading
+		host.Busy = reading.Busy
 		reading.Host = host
-		if reason := launchMachineReason(reading, pool.Cores, load, throttle.On()); reason != "" {
+		if reason := launchMachineReason(reading, throttle.On()); reason != "" {
 			return &core.LaunchDeferred{Reason: reason}
 		}
 		path := n.Repo
@@ -68,18 +62,19 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 	}
 }
 
-// launchMachineReason holds a launch on memory warn or full cores only while ym's agents hold a quarter of what is used, as the
-// slot throttle does: pressure from other apps is not ym's to relieve by waiting.
-func launchMachineReason(r pressure.Reading, cores int, load float64, throttled bool) string {
+// launchMachineReason holds a launch on memory warn or a busy processor only while ym's agents hold a quarter of what is
+// used, as the slot throttle does: pressure from other apps is not ym's to relieve by waiting. Busy comes from the
+// sampler's reading, the same one the agents' processor share does.
+func launchMachineReason(r pressure.Reading, throttled bool) string {
 	if throttled {
 		return "machine throttle is on"
 	}
 	memShare, cpuShare := r.Shares()
 	if r.Level >= pressure.LevelWarn && memShare >= pressure.ShareHigh {
-		return fmt.Sprintf("memory pressure level %d, swap %.1f GiB, agents hold %.0f%% of used memory", r.Level, float64(r.Swap)/(1<<30), memShare*100)
+		return fmt.Sprintf("memory pressure level %d, swapping in %.0f pages/s, agents hold %.0f%% of used memory", r.Level, r.SwapIns, memShare*100)
 	}
-	if cores > 0 && load >= float64(cores) && cpuShare >= pressure.ShareHigh {
-		return fmt.Sprintf("processor load %.1f across %d cores, agents use %.0f%% of it", load, cores, cpuShare*100)
+	if r.Busy >= pressure.BusyHigh && cpuShare >= pressure.ShareHigh {
+		return fmt.Sprintf("processor %.0f%% busy, agents use %.0f%% of it", r.Busy*100, cpuShare*100)
 	}
 	return ""
 }

@@ -19,9 +19,8 @@ const (
 )
 
 // TestMain keeps ym from rerunning the test binary as a helper, serve or relay, and runs the ym command a testRun copy names.
-// Tests never read this host's load, memory pressure, auth overrides or owner config.
+// Tests never read this host's memory pressure, auth overrides or owner config.
 func TestMain(m *testing.M) {
-	machineLoad = func() (float64, error) { return 0, nil }
 	machineMemory = func(*pressure.Meter) (pressure.Host, error) { return pressure.Host{}, nil }
 	for _, key := range profile.SubscriptionOverrides() {
 		os.Unsetenv(key)

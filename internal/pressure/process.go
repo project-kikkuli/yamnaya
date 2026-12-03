@@ -19,7 +19,13 @@ func Processes(ctx context.Context) ([]Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseProcesses(string(out))
+	procs, err := parseProcesses(string(out))
+	for i, p := range procs {
+		if f, ok := footprint(p.PID); ok {
+			procs[i].Memory = f
+		}
+	}
+	return procs, err
 }
 
 func parseProcesses(raw string) ([]Process, error) {
@@ -45,7 +51,7 @@ func parseProcesses(raw string) ([]Process, error) {
 		if err := errors.Join(e1, e2, e3, e4, e5, e6); err != nil {
 			return nil, fmt.Errorf("process row: %w", err)
 		}
-		out = append(out, Process{PID: pid, PPID: parent, Nice: nice, NiceUnavailable: unavailable, CPU: cpu, RSS: rss * 1024, Started: start.Unix(), Command: strings.Join(f[10:], " ")})
+		out = append(out, Process{PID: pid, PPID: parent, Nice: nice, NiceUnavailable: unavailable, CPU: cpu, Memory: rss * 1024, Started: start.Unix(), Command: strings.Join(f[10:], " ")})
 	}
 	return out, nil
 }

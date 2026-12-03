@@ -31,28 +31,27 @@ func TestReplayingAQueuedLaunchFindsItsExistingNativeRecord(t *testing.T) {
 
 func TestMachineSaturationQueuesLaunchesOnlyWhileYmsAgentsCauseIt(t *testing.T) {
 	const gib = 1 << 30
-	used := func(level int, agents uint64, cpu, agentCPU float64) pressure.Reading {
-		return pressure.Reading{Host: pressure.Host{Level: level, Memory: 24 * gib, Free: 4 * gib}, AgentMemory: agents, CPU: cpu, AgentCPU: agentCPU}
+	used := func(level int, agents uint64, busy, cpu, agentCPU float64) pressure.Reading {
+		return pressure.Reading{Host: pressure.Host{Level: level, Memory: 24 * gib, Free: 4 * gib, Busy: busy}, AgentMemory: agents, CPU: cpu, AgentCPU: agentCPU}
 	}
 	for _, tc := range []struct {
 		name      string
 		reading   pressure.Reading
-		cores     int
-		load      float64
 		throttled bool
 		want      string
 	}{
-		{name: "available", reading: used(1, 0, 100, 0), cores: 6, load: 3},
-		{name: "memory warn from other apps", reading: used(2, 0, 100, 0), cores: 6, load: 3},
-		{name: "memory warn with agents holding most", reading: used(2, 15*gib, 100, 0), cores: 6, load: 3, want: "memory pressure"},
-		{name: "memory critical with agents holding most", reading: used(4, 15*gib, 100, 0), cores: 6, load: 3, want: "memory pressure"},
-		{name: "historical swap", reading: pressure.Reading{Host: pressure.Host{Level: 1, Memory: 24 * gib, Swap: 14 * gib}, AgentMemory: 15 * gib}, cores: 6, load: 3},
-		{name: "cores full from other apps", reading: used(1, 0, 1200, 30), cores: 6, load: 18},
-		{name: "cores full with agents using most", reading: used(1, 0, 1200, 900), cores: 6, load: 18, want: "processor load"},
-		{name: "owner throttle", reading: used(1, 0, 100, 0), cores: 6, load: 3, throttled: true, want: "throttle"},
+		{name: "available", reading: used(1, 0, 0.3, 100, 0)},
+		{name: "memory warn from other apps", reading: used(2, 0, 0.3, 100, 0)},
+		{name: "memory warn with agents holding most", reading: used(2, 15*gib, 0.3, 100, 0), want: "memory pressure"},
+		{name: "memory critical with agents holding most", reading: used(4, 15*gib, 0.3, 100, 0), want: "memory pressure"},
+		{name: "historical swap", reading: pressure.Reading{Host: pressure.Host{Level: 1, Memory: 24 * gib, Swap: 14 * gib}, AgentMemory: 15 * gib}},
+		{name: "processor busy from other apps", reading: used(1, 0, 0.95, 1200, 30)},
+		{name: "processor busy with agents using most", reading: used(1, 0, 0.95, 1200, 900), want: "processor 95% busy"},
+		{name: "run queue long but processor idle", reading: used(1, 0, 0.8, 1200, 900)},
+		{name: "owner throttle", reading: used(1, 0, 0.3, 100, 0), throttled: true, want: "throttle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := launchMachineReason(tc.reading, tc.cores, tc.load, tc.throttled)
+			got := launchMachineReason(tc.reading, tc.throttled)
 			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
 				t.Fatalf("capacity %q, want %q", got, tc.want)
 			}

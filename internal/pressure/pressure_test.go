@@ -3,6 +3,7 @@ package pressure
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,15 +30,16 @@ type load struct {
 func (l load) procs() []Process {
 	return []Process{
 		{PID: 10, PPID: 1, Command: "claude"},
-		{PID: 11, PPID: 10, Command: "go", CPU: l.agentCPU, RSS: l.agentMemory, Started: 1},
-		{PID: 20, PPID: 1, Command: "mds_stores", CPU: l.otherCPU, RSS: l.otherMemory},
+		{PID: 11, PPID: 10, Command: "go", CPU: l.agentCPU, Memory: l.agentMemory, Started: 1},
+		{PID: 20, PPID: 1, Command: "mds_stores", CPU: l.otherCPU, Memory: l.otherMemory},
 	}
 }
 
 var (
 	memoryWarn = Host{Memory: 24 * gib, Free: gib / 10, Level: 2, Swap: 4 * gib, Busy: 0.3}
-	swapFull   = Host{Memory: 24 * gib, Free: gib / 10, Level: 1, Swap: 15 * gib, Busy: 0.3}
-	swapMiddle = Host{Memory: 24 * gib, Free: gib / 10, Level: 1, Swap: 8 * gib, Busy: 0.3}
+	swapFull   = Host{Memory: 24 * gib, Free: gib / 10, Level: 1, Swap: 10 * gib, SwapIns: 731, Busy: 0.3}
+	swapMiddle = Host{Memory: 24 * gib, Free: gib / 10, Level: 1, Swap: 10 * gib, SwapIns: 300, Busy: 0.3}
+	swapStale  = Host{Memory: 24 * gib, Free: gib / 10, Level: 1, Swap: 10 * gib, SwapIns: 20, Busy: 0.3}
 	cpuFull    = Host{Memory: 24 * gib, Free: 8 * gib, Level: 1, Busy: 0.95}
 	cpuMiddle  = Host{Memory: 24 * gib, Free: 8 * gib, Level: 1, Busy: 0.8}
 
@@ -57,9 +59,10 @@ func TestOnlyPressureTheAgentsCauseTripsTheThrottle(t *testing.T) {
 		cause  string
 		reason string
 	}{
-		{"agents fill memory at the kernel warning", agentsSwap, "memory", "memory: kernel pressure warn, swap 4.0 GiB, agents hold 11.0 GiB (46% of used)"},
-		{"agents fill swap past half of RAM", load{host: swapFull, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}, "memory", "memory: kernel pressure normal, swap 15.0 GiB"},
-		{"swap between the bars does not trip", load{host: swapMiddle, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}, "", ""},
+		{"agents fill memory at the kernel warning", agentsSwap, "memory", "memory: kernel pressure warn, swapping in 0 pages/s, agents hold 11.0 GiB (46% of used)"},
+		{"agents thrash swap", load{host: swapFull, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}, "memory", "memory: kernel pressure normal, swapping in 731 pages/s"},
+		{"swap-ins between the bars do not trip", load{host: swapMiddle, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}, "", ""},
+		{"full swap no longer read back does not trip", load{host: swapStale, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}, "", ""},
 		{"Spotlight fills memory", spotlightRAM, "", ""},
 		{"agents saturate the processor", agentsCPU, "cpu", "cpu: 95% busy, agents use 70% of it"},
 		{"Spotlight saturates the processor", spotlightCPU, "", ""},
@@ -87,6 +90,7 @@ func TestOnlyPressureTheAgentsCauseTripsTheThrottle(t *testing.T) {
 func TestSustainedPressureHoldsSlotsAndRecoveryUsesHysteresis(t *testing.T) {
 	at := time.Unix(1000, 0)
 	middle := load{host: swapMiddle, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}
+	stale := load{host: swapStale, agentCPU: 100, otherCPU: 100, agentMemory: 10 * gib, otherMemory: 10 * gib}
 	type step struct {
 		seconds int
 		load    load
@@ -100,6 +104,7 @@ func TestSustainedPressureHoldsSlotsAndRecoveryUsesHysteresis(t *testing.T) {
 		{"sustained", []step{{0, agentsSwap}, {61, agentsSwap}}, true, true},
 		{"interrupted", []step{{0, agentsSwap}, {45, middle}, {61, agentsSwap}}, false, false},
 		{"hold through the middle band", []step{{0, agentsSwap}, {61, agentsSwap}, {62, middle}}, true, true},
+		{"open slots once swap-ins stop though swap stays full", []step{{0, agentsSwap}, {61, agentsSwap}, {62, stale}}, true, false},
 		{"open slots once pressure ends", []step{{0, agentsSwap}, {61, agentsSwap}, {62, quiet}}, true, false},
 		{"open slots once Spotlight is the cause", []step{{0, agentsCPU}, {61, agentsCPU}, {62, spotlightCPU}}, true, false},
 		{"recovery interrupted", []step{{0, agentsSwap}, {61, agentsSwap}, {62, quiet}, {200, middle}, {243, quiet}}, true, false},
@@ -214,7 +219,7 @@ func TestProcessTableKeepsAncestryPriorityCPUAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ps) != 1 || ps[0].PID != 12 || ps[0].PPID != 10 || ps[0].CPU != 71.3 || ps[0].RSS != 2<<20 || ps[0].Nice != 10 || ps[0].Command != "/tmp/a compiler" || ps[0].Started == 0 {
+	if len(ps) != 1 || ps[0].PID != 12 || ps[0].PPID != 10 || ps[0].CPU != 71.3 || ps[0].Memory != 2<<20 || ps[0].Nice != 10 || ps[0].Command != "/tmp/a compiler" || ps[0].Started == 0 {
 		t.Fatal(ps)
 	}
 	if _, err := parseProcesses("12 10 10\n"); err == nil {
@@ -362,5 +367,53 @@ func TestConcurrentSavesLeaveParseableFile(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "overload.json.*")); len(left) != 0 {
 		t.Fatalf("temp files left behind: %v", left)
+	}
+}
+
+func TestSwapInsAverageOverTheLastMinute(t *testing.T) {
+	at := time.Unix(1000, 0)
+	type count struct {
+		seconds int
+		n       uint64
+	}
+	for _, tc := range []struct {
+		name   string
+		counts []count
+		want   float64
+	}{
+		{"first reading", []count{{0, 5000}}, 0},
+		{"steady", []count{{0, 0}, {5, 1000}, {10, 2000}}, 200},
+		{"burst spread over the minute", []count{{0, 0}, {5, 0}, {55, 0}, {60, 30000}}, 500},
+		{"burst older than a minute drops out", []count{{0, 0}, {5, 30000}, {60, 30000}, {70, 31000}}, 1000.0 / 65},
+		{"counter reset", []count{{0, 90000}, {5, 100}, {10, 1100}}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m Meter
+			var got float64
+			for _, c := range tc.counts {
+				got = m.swapRate(at.Add(time.Duration(c.seconds)*time.Second), c.n)
+			}
+			if math.Abs(got-tc.want) > 1e-9 {
+				t.Fatalf("rate %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentMemoryShareCountsCompressedPagesAtFullSize(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		host   Host
+		agents uint64
+		want   float64
+	}{
+		{"nothing compressed", Host{Memory: 24 * gib, Free: 4 * gib}, 5 * gib, 0.25},
+		{"compressor holds twice what it occupies", Host{Memory: 24 * gib, Free: gib, Compressor: 11 * gib, Compressed: 22 * gib}, 17 * gib, 0.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := (Reading{Host: tc.host, AgentMemory: tc.agents}).Shares(); math.Abs(got-tc.want) > 1e-9 {
+				t.Fatalf("share %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

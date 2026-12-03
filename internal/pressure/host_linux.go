@@ -70,3 +70,19 @@ func ticks() (busy, total uint64, err error) {
 	}
 	return busy, total, nil
 }
+
+func vm() (vmCounts, error) {
+	raw, err := os.ReadFile("/proc/vmstat")
+	if err != nil {
+		return vmCounts{}, err
+	}
+	var v vmCounts
+	for _, line := range strings.Split(string(raw), "\n") {
+		if n, ok := strings.CutPrefix(line, "pswpin "); ok {
+			v.swapIns, err = strconv.ParseUint(n, 10, 64)
+		}
+	}
+	return v, err
+}
+
+func footprint(int) (uint64, bool) { return 0, false }

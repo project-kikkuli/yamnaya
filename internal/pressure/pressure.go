@@ -15,36 +15,38 @@ const HighFor = time.Minute
 const LowFor = 3 * time.Minute
 const Nice = 15
 
-// Memory trips at the kernel's warning level or swap past half of RAM, and holds until swap falls under a quarter.
-// The processor trips at 90% busy and holds above 75%. Either counts only while ym's agents hold a share of it: a
-// quarter to trip, a sixth to hold, so Spotlight or a meeting app never throttles agents.
+// Memory trips at the kernel's warning level or 400 pages a second read back from swap, and holds above 200; swap
+// merely used is history, not pressure. The processor trips at 90% busy and holds above 75%. Either counts only while
+// ym's agents hold a share of it: a quarter to trip, a sixth to hold, so Spotlight or a meeting app never throttles agents.
 const (
-	LevelWarn            = 2
-	SwapHigh, SwapHold   = 0.5, 0.25
-	BusyHigh, BusyHold   = 0.9, 0.75
-	ShareHigh, ShareHold = 0.25, 1.0 / 6
+	LevelWarn              = 2
+	SwapInHigh, SwapInHold = 400, 200
+	BusyHigh, BusyHold     = 0.9, 0.75
+	ShareHigh, ShareHold   = 0.25, 1.0 / 6
 )
 
 type Process struct {
 	PID, PPID, Nice int
 	NiceUnavailable bool `json:",omitempty"`
 	CPU             float64
-	RSS             uint64 `json:",omitempty"`
+	Memory          uint64 `json:",omitempty"`
 	Started         int64
 	Command         string
 }
 
 // Reading is the host with ym's share of it: AgentCPU and CPU are percent of one core summed over the agents' process
-// trees and over every process, AgentMemory the agents' resident bytes.
+// trees and over every process, AgentMemory the agents' footprint, compressed pages at their full size.
 type Reading struct {
 	Host
 	AgentCPU, CPU float64
 	AgentMemory   uint64
 }
 
-// Shares is the agents' share of used memory and of processor time.
+// Shares is the agents' share of used memory, compressed pages at their full size, and of processor time.
 func (r Reading) Shares() (memory, cpu float64) {
-	if used := r.Memory - min(r.Free, r.Memory); used > 0 {
+	used := r.Memory - min(r.Free, r.Memory)
+	used = used - min(r.Compressor, used) + r.Compressed
+	if used > 0 {
 		memory = float64(r.AgentMemory) / float64(used)
 	}
 	if r.CPU > 0 {
@@ -56,9 +58,8 @@ func (r Reading) Shares() (memory, cpu float64) {
 // strain names the resource the agents strain, memory before processor, and whether it passes the trip and hold bars.
 func (r Reading) strain() (cause string, high, hold bool) {
 	memShare, cpuShare := r.Shares()
-	ram := float64(r.Memory)
-	memHigh := (r.Level >= LevelWarn || float64(r.Swap) >= SwapHigh*ram) && memShare >= ShareHigh
-	memHold := (r.Level >= LevelWarn || float64(r.Swap) >= SwapHold*ram) && memShare >= ShareHold
+	memHigh := (r.Level >= LevelWarn || r.SwapIns >= SwapInHigh) && memShare >= ShareHigh
+	memHold := (r.Level >= LevelWarn || r.SwapIns >= SwapInHold) && memShare >= ShareHold
 	cpuHigh := r.Busy >= BusyHigh && cpuShare >= ShareHigh
 	cpuHold := r.Busy >= BusyHold && cpuShare >= ShareHold
 	switch {
@@ -70,15 +71,15 @@ func (r Reading) strain() (cause string, high, hold bool) {
 	return cause, memHigh || cpuHigh, memHold || cpuHold
 }
 
-// Reason is "memory: kernel pressure warn, swap 15.5 GiB, agents hold 11.0 GiB (46% of used)" or
+// Reason is "memory: kernel pressure warn, swapping in 731 pages/s, agents hold 11.0 GiB (46% of used)" or
 // "cpu: 94% busy, agents use 61% of it".
 func (r Reading) Reason(cause string) string {
 	memShare, cpuShare := r.Shares()
 	switch cause {
 	case "memory":
 		level := map[int]string{0: "unread", 1: "normal", 2: "warn", 4: "critical"}[r.Level]
-		return fmt.Sprintf("memory: kernel pressure %s, swap %.1f GiB, agents hold %.1f GiB (%.0f%% of used)",
-			level, float64(r.Swap)/(1<<30), float64(r.AgentMemory)/(1<<30), memShare*100)
+		return fmt.Sprintf("memory: kernel pressure %s, swapping in %.0f pages/s, agents hold %.1f GiB (%.0f%% of used)",
+			level, r.SwapIns, float64(r.AgentMemory)/(1<<30), memShare*100)
 	case "cpu":
 		return fmt.Sprintf("cpu: %.0f%% busy, agents use %.0f%% of it", r.Busy*100, cpuShare*100)
 	}
@@ -262,7 +263,7 @@ func (s *State) Sample(at time.Time, host Host, procs []Process, roots, jobs map
 		r.CPU += p.CPU
 		if _, ok := owners[p.PID]; ok {
 			r.AgentCPU += p.CPU
-			r.AgentMemory += p.RSS
+			r.AgentMemory += p.Memory
 		}
 	}
 	if err := s.Observe(at, r); err != nil {
