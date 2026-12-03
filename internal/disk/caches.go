@@ -285,6 +285,19 @@ func Holders() ([]string, error) {
 	return out, nil
 }
 
+// Commands are every live process's arguments.
+func Commands() ([][]string, error) {
+	procs, err := proc.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]string, len(procs))
+	for i, p := range procs {
+		out[i] = p.Args
+	}
+	return out, nil
+}
+
 // Running reports whether a process runs the program name, looking past a node launcher; when the table cannot be read, one may.
 func Running(name string) bool {
 	procs, err := proc.List()

@@ -22,6 +22,16 @@ type Report struct {
 	Blocked bool
 	// Risky says what the step may have broken for others.
 	Risky string
+	// Items are what the step freed or refused one by one, when it can say.
+	Items []Item
+}
+
+// Item is one thing a step freed, by Rule, or with Kept set refused to free.
+type Item struct {
+	Path  string
+	Bytes int64
+	Rule  string
+	Kept  string
 }
 
 // Step is one thing a pass tries, run by every pass at Tier or higher, and at no higher than Until when that is set.
@@ -70,6 +80,12 @@ type Env struct {
 	Holders func() ([]string, error)
 	// Running reports whether a process runs a program, or may; nil says none does.
 	Running func(name string) bool
+	// Aim, when set, is the free share at which a filesystem has enough, in place of Reached.
+	Aim float64
+	// Commands are every live process's arguments.
+	Commands func() ([][]string, error)
+	// Named reports whether live work names a thing; nil says none does.
+	Named func(name string) bool
 }
 
 // Machine fills an Env's unset readers from the real machine.
@@ -92,6 +108,9 @@ func (e Env) Machine() Env {
 	if e.Running == nil {
 		e.Running = Running
 	}
+	if e.Commands == nil {
+		e.Commands = Commands
+	}
 	return e
 }
 
@@ -101,11 +120,18 @@ func (e Env) Enough() bool {
 		return false
 	}
 	for _, u := range Each(e.Stat, e.Paths) {
-		if !u.Reached() {
+		if !e.reached(u) {
 			return false
 		}
 	}
 	return true
+}
+
+func (e Env) reached(u Usage) bool {
+	if e.Aim > 0 {
+		return u.Free() >= e.Aim
+	}
+	return u.Reached()
 }
 
 // Needed reports whether freeing path helps: a forced pass always, else its filesystem is not Reached.
@@ -114,7 +140,7 @@ func (e Env) Needed(path string) bool {
 		return true
 	}
 	u, err := e.Stat(path)
-	return err != nil || !u.Reached()
+	return err != nil || !e.reached(u)
 }
 
 // Reapable is what a pass may take worktrees from, decided as it starts: a filesystem at tier 2 or worse itself, until it is

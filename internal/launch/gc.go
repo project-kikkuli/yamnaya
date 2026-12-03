@@ -28,6 +28,8 @@ const (
 	KeepNested  = "nested repository"
 	KeepRecord  = "session not landed"
 	KeepModules = "submodules"
+	KeepGoal    = "goal reference"
+	KeepFetch   = "fetch failed"
 )
 
 // Policy is how hard a gc reaps: Idle replaces the default idle time, Enough keeps a worktree whose filesystem has enough
@@ -38,6 +40,12 @@ type Policy struct {
 	Fresh  func() ([]string, error)
 	// Recorded are worktrees of sessions ym means to resume though none has a pane, as after a restart: never reaped, may be stripped.
 	Recorded []string
+	// Held, when set, reads the paths live processes hold in place of their working directories alone.
+	Held func() ([]string, error)
+	// Strict fetches every remote first and keeps any worktree with a commit on none of them, a merged pull request no excuse.
+	Strict bool
+	// Referenced reports whether a goal names a worktree, which keeps it.
+	Referenced func(path string) bool
 }
 
 // Sweep is what gc decided about one linked worktree: Keep is empty when it removes it.
@@ -235,6 +243,13 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 	if err != nil {
 		return s, err
 	}
+	var fetchErr error
+	if p.Strict {
+		q = nil
+		if len(all) > 1 {
+			_, fetchErr = gitEnv(root, []string{"GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes"}, nil, "fetch", "--quiet", "--all", "--prune")
+		}
+	}
 	used := map[string]bool{"main": true, "master": true}
 	for _, w := range all {
 		if w.main || !own.tree(w.path) {
@@ -270,6 +285,12 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 		if sw.Keep == "" && slices.Contains(p.Recorded, w.path) {
 			sw.Keep, sw.Why = KeepRecord, "its session is not landed"
 		}
+		if sw.Keep == "" && p.Referenced != nil && p.Referenced(w.path) {
+			sw.Keep, sw.Why = KeepGoal, "a goal names it"
+		}
+		if sw.Keep == "" && fetchErr != nil {
+			sw.Keep, sw.Why = KeepFetch, "fetch failed: "+fetchErr.Error()
+		}
 		if sw.Keep == "" {
 			sw.Keep, sw.Why, sw.Forced = keepContents(w.path)
 		}
@@ -287,6 +308,9 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 			sw.Why = "clean, every commit on a remote, untouched " + idle.Round(time.Hour).String() + ", unused"
 			if sw.PR > 0 {
 				sw.Why = fmt.Sprintf("clean, squash-merged in #%d, untouched %s, unused", sw.PR, idle.Round(time.Hour))
+			}
+			if p.Strict {
+				sw.Why = "clean, every commit on a fetched remote, no live session, goal or process holds it"
 			}
 		}
 		if sw.Pinned() || sizes && (sw.Keep == "" || sw.Keep == KeepDirty || sw.Keep == KeepLocal) {
@@ -310,7 +334,7 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 		s.Trees = append(s.Trees, sw)
 	}
 	base := Base(root)
-	if base == "" {
+	if base == "" || p.Strict {
 		return s, nil
 	}
 	skip := func(b string) bool { return used[b] || !own.branch(b) }

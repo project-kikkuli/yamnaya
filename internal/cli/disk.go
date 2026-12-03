@@ -36,7 +36,7 @@ const (
 // diskItemSession is the source of items ym files by itself.
 const diskItemSession = "ym"
 
-// diskState is what survives a serve restart: the last automatic pass, and the owner item of the current low-disk episode.
+// diskState is what survives a serve restart: the last tiered and automatic passes, and the owner item of the current low-disk episode.
 type diskState struct {
 	LastPass time.Time `json:"last_pass,omitzero"`
 	LastTier int       `json:"last_tier,omitempty"`
@@ -48,6 +48,9 @@ type diskState struct {
 	Risky []string `json:"risky,omitempty"`
 	// WatchOff is why this host's watcher could not start, once the owner has been told.
 	WatchOff string `json:"watch_off,omitempty"`
+	// LastAuto is when the last automatic pass started, and Auto what it freed and refused.
+	LastAuto time.Time   `json:"last_auto,omitzero"`
+	Auto     autoSummary `json:"auto,omitzero"`
 }
 
 // endEpisode closes the episode's owner item if it is still open, so a relapse starts from none, and forgets it.
@@ -116,21 +119,26 @@ func diskPaths(ctx context.Context) []string {
 	return paths
 }
 
-// diskWatcher records one owner request per low-space episode.
+// diskWatcher starts automatic passes and records one owner request per low-space episode, after the pass that could not avert it.
 type diskWatcher struct {
 	dir   string
 	paths []string
 	stat  func(string) (disk.Usage, error)
 	now   func() time.Time
-	file  func(disk.Usage) (string, error)
+	file  func(disk.Usage, diskState, autoConfig) (string, error)
 	log   io.Writer
 	// dismiss closes the ended episode's owner item.
 	dismiss func(key string) error
-	tier    int
-	filed   string
+	// config reads the automatic pass's settings; start starts a pass, and nil starts none.
+	config func() autoConfig
+	start  func() error
+	tier   int
+	filed  string
+	// started is when this watcher last started a pass, which has autoHandoff to take the lock and say so in disk.json.
+	started time.Time
 }
 
-// tick observes free space and retains an actionable request until recovery.
+// tick observes free space, starts an automatic pass when one is due, and retains an actionable request until recovery.
 func (w *diskWatcher) tick() error {
 	low, ok := disk.Lowest(w.stat, w.paths)
 	if !ok {
@@ -145,31 +153,67 @@ func (w *diskWatcher) tick() error {
 	if err != nil || !free {
 		return err
 	}
-	defer unlock()
+	start, err := w.observe(low, tier)
+	unlock()
+	if err != nil || !start {
+		return err
+	}
+	w.started = w.now()
+	fmt.Fprintln(w.log, "disk: starting an automatic pass")
+	return w.start()
+}
+
+// observe ends a recovered episode, says whether a pass is due, and with none due files the episode's owner item once.
+func (w *diskWatcher) observe(low disk.Usage, tier int) (start bool, err error) {
 	st := readDiskState(w.dir)
 	if st.Filed == "" {
 		st.Filed = w.filed
 	}
 	if st.Filed != "" && disk.Cleared(w.stat, w.paths) {
 		if err := st.endEpisode(w.dir, w.dismiss); err != nil {
-			return err
+			return false, err
 		}
 		w.filed = ""
-		return nil
+		return false, nil
+	}
+	if w.started.After(st.LastAuto) && w.now().Sub(w.started) < autoHandoff {
+		return false, nil
+	}
+	cfg := autoConfig{Off: true}
+	if w.config != nil {
+		cfg = w.config()
+	}
+	if w.due(st, cfg) {
+		return true, nil
 	}
 	if tier == 0 || st.Filed != "" || w.file == nil {
-		return nil
+		return false, nil
 	}
-	key, err := w.file(low)
+	key, err := w.file(low, st, cfg)
 	if err != nil {
-		return err
+		return false, err
 	}
 	st.Filed, st.FiledAt, w.filed = key, w.now(), key
-	return st.save(w.dir)
+	return false, st.save(w.dir)
 }
 
-func fileLowDisk(c *core.Core) func(disk.Usage) (string, error) {
-	return func(low disk.Usage) (string, error) {
+// due reports whether an automatic pass should start: none started for cfg.Every, or none for autoRetry while a filesystem is under
+// cfg.Free and lower than the last finished pass left it, since another pass over the same disk finds the same nothing.
+func (w *diskWatcher) due(st diskState, cfg autoConfig) bool {
+	if w.start == nil || cfg.Off {
+		return false
+	}
+	since := w.now().Sub(st.LastAuto)
+	if since >= cfg.Every {
+		return true
+	}
+	return since >= autoRetry && slices.ContainsFunc(disk.Each(w.stat, w.paths), func(u disk.Usage) bool {
+		return u.Free() < cfg.Free && (st.Auto.After == 0 || u.Free() < st.Auto.After-autoFall)
+	})
+}
+
+func fileLowDisk(c *core.Core) func(disk.Usage, diskState, autoConfig) (string, error) {
+	return func(low disk.Usage, st diskState, cfg autoConfig) (string, error) {
 		question := fmt.Sprintf("Low disk on %s: review available space before launching more agents", c.SelfName())
 		items, err := c.Store.Items(core.ItemFilter{States: []string{core.ItemOpen, core.ItemSnoozed}})
 		if err != nil {
@@ -180,8 +224,14 @@ func fileLowDisk(c *core.Core) func(disk.Usage) (string, error) {
 				return it.Key(), nil
 			}
 		}
+		auto := "Automatic cleanup is off; ym disk auto --on turns it on"
+		evidence := []string{low.Path}
+		if !cfg.Off {
+			auto = st.Auto.Line() + ". Automatic passes take only clean, fully pushed worktrees nothing holds, idle build outputs, regenerable caches, Docker's dead data and unused emulator state"
+			evidence = append(evidence, autoLogPath(c.StateDir))
+		}
 		it, err := c.Store.AddItem(core.Item{Scope: c.StateDir, Session: diskItemSession, Kind: core.KindChore, Question: question, DoLine: "Review disk usage", Impact: "agents",
-			Rec: fmt.Sprintf("%s has %.1f%% free (%s). Choose which caches or worktrees can be removed; run ym disk reclaim only after reviewing them. Automatic cleanup is off; launches wait below 10%% free, ym slot admissions below %s.", low.Path, low.Free()*100, disk.Bytes(int64(low.Avail)), disk.Bytes(int64(low.Floor()))), Evidence: []string{low.Path}})
+			Rec: fmt.Sprintf("%s has %.1f%% free (%s). %s. Choose what else can go; ym disk reclaim --dry-run shows what reaping idle worktrees and stripping kept ones would free. Launches wait below 10%% free, ym slot admissions below %s.", low.Path, low.Free()*100, disk.Bytes(int64(low.Avail)), auto, disk.Bytes(int64(low.Floor()))), Evidence: evidence})
 		return it.Key(), err
 	}
 }
@@ -213,7 +263,8 @@ func fileWatchOff(why string) error {
 func watchDisk(ctx context.Context, l launcher, dir string, log io.Writer) {
 	noteWatchOff(dir, "", log, fileWatchOff)
 	w := &diskWatcher{dir: dir, paths: diskPaths(ctx), stat: disk.Stat, now: time.Now, log: log, dismiss: diskDismiss(l.core.Store),
-		file: fileLowDisk(l.core)}
+		file: fileLowDisk(l.core), config: func() autoConfig { return readAutoConfig(dir) },
+		start: func() error { return detach("disk", "reclaim", "--auto", "--quiet") }}
 	tick := time.NewTicker(diskCheckEvery)
 	defer tick.Stop()
 	for {
@@ -459,7 +510,10 @@ func printDisk(w io.Writer, usages []disk.Usage, st diskState, pinned pinnedWork
 		low = low || u.Tier() > 0
 	}
 	if !st.LastPass.IsZero() {
-		fmt.Fprintf(w, "last automatic pass: tier %d, %s\n", st.LastTier, st.LastPass.Format(time.RFC3339))
+		fmt.Fprintf(w, "last tiered pass: tier %d, %s\n", st.LastTier, st.LastPass.Format(time.RFC3339))
+	}
+	if !st.LastAuto.IsZero() {
+		fmt.Fprintln(w, st.Auto.Line())
 	}
 	for _, b := range st.Blocked {
 		if low {
@@ -497,12 +551,13 @@ func diskCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 		Short: "Run one reclaim pass now, at low priority: free space picks the tier, or --tier forces one and ignores the 25% target",
 		Long: "A pass takes tier 1's regenerable caches, then at tier 2 and below reaps worktrees idle over an hour, strips git-ignored regenerable dirs from " +
 			"kept worktrees idle over 6 hours, cleans uv's cache and trims Go's to a small floor. Commits, dirty files and files outside the allowlist are never touched. " +
-			"ym serve runs this by itself. One pass runs at a time. --dry-run changes nothing and prints what each step would do.",
+			"ym serve runs only the narrower --auto pass by itself; ym disk auto says when. One pass runs at a time. --dry-run changes nothing and prints what each step would do.",
 		Args: cobra.NoArgs,
 	}
 	tier := reclaim.Flags().Int("tier", 0, "force this tier (1, 2 or 3) whatever free space says")
 	dry := reclaim.Flags().Bool("dry-run", false, "print what the pass would do, changing nothing")
 	quiet := reclaim.Flags().Bool("quiet", false, "print nothing")
+	auto := reclaim.Flags().Bool("auto", false, "run the automatic pass ym serve runs, taking only what is provably dead")
 	reclaim.RunE = with(func(e *env, cmd *cobra.Command, args []string) error {
 		if *tier < 0 || *tier > 3 {
 			return fmt.Errorf("--tier must be 1, 2 or 3")
@@ -535,6 +590,15 @@ func diskCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 		ctx := cmd.Context()
 		paths := diskPaths(ctx)
 		env := disk.Env{Dry: *dry, Force: *tier > 0, Home: home, Paths: paths, Dirs: repos, May: diskMay(l.everywhere, e.core.StateDir)}.Machine()
+		if *auto {
+			recs, _ := l.records.All()
+			cfg := readAutoConfig(e.core.StateDir)
+			goals := goalNames(e.core)
+			env.Aim, env.Named = cfg.Free, namedBy(liveNames(recs), goals)
+			steps := []disk.Step{l.deadWorktrees(repos, env, goals), buildOutputs(repos, env, cfg.BuildIdle)}
+			a := autoPass{dir: e.core.StateDir, env: env, steps: append(steps, disk.AutoSteps(env)...)}
+			return a.run(ctx, w)
+		}
 		steps := append(disk.CacheSteps(env), l.worktreeSteps(repos, env)...)
 		steps = append(steps, disk.HardSteps(env)...)
 		r := reclaimer{core: e.core, dir: e.core.StateDir, env: env, steps: steps,
@@ -550,6 +614,6 @@ func diskCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 			}}
 		return r.run(ctx, *tier, w)
 	})
-	cmd.AddCommand(reclaim)
+	cmd.AddCommand(reclaim, diskAutoCmd(with))
 	return cmd
 }

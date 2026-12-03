@@ -26,32 +26,97 @@ func usageAt(free *float64) func(string) (disk.Usage, error) {
 	}
 }
 
-func TestTheWatcherFilesOnePersistentRequestWithoutReclaiming(t *testing.T) {
-	previous := detach
-	t.Cleanup(func() { detach = previous })
-	detach = func(...string) error { t.Fatal("observer launched an autonomous command"); return nil }
-	for _, free := range []float64{0.30, 0.20, 0.19, 0.09, 0.01} {
-		t.Run(fmt.Sprint(free), func(t *testing.T) {
+func TestTheWatcherStartsAutomaticPassesWhenDueAndFilesOnlyAfterOne(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	never := time.Time{}
+	for _, c := range []struct {
+		name  string
+		free  float64
+		off   bool
+		last  time.Time
+		after float64
+		start bool
+		item  bool
+		says  []string
+	}{
+		{"off, healthy", 0.50, true, never, 0, false, false, nil},
+		{"off, low", 0.15, true, never, 0, false, true, []string{"Automatic cleanup is off"}},
+		{"on, healthy, never ran", 0.50, false, never, 0, true, false, nil},
+		{"on, healthy, ran within the day", 0.50, false, now.Add(-23 * time.Hour), 0.50, false, false, nil},
+		{"on, healthy, ran over a day ago", 0.50, false, now.Add(-25 * time.Hour), 0.50, true, false, nil},
+		{"on, under the aim, fallen since the last pass two hours ago", 0.25, false, now.Add(-2 * time.Hour), 0.30, true, false, nil},
+		{"on, under the aim, where the last pass two hours ago left it", 0.25, false, now.Add(-2 * time.Hour), 0.25, false, false, nil},
+		{"on, under the aim, the last pass two hours ago never finished", 0.25, false, now.Add(-2 * time.Hour), 0, true, false, nil},
+		{"on, under the aim, ran ten minutes ago", 0.25, false, now.Add(-10 * time.Minute), 0.30, false, false, nil},
+		{"on, low, never ran", 0.15, false, never, 0, true, false, nil},
+		{"on, low, ran ten minutes ago", 0.15, false, now.Add(-10 * time.Minute), 0.15, false, true, []string{"/repos/demo-wt-done 3.0 GiB", "/repos/demo-wt-open", disk.Bytes(0)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			c := diskCore(t, dir)
+			yc := diskCore(t, dir)
+			if !c.last.IsZero() {
+				sum := autoSummary{At: c.last, After: c.after}
+				sum.add(disk.Item{Path: "/repos/demo-wt-done", Bytes: 3 << 30, Rule: "clean and pushed"})
+				sum.add(disk.Item{Path: "/repos/demo-wt-open", Kept: "C3 local-only commits: 1 commit on no remote"})
+				sum.close()
+				if err := (diskState{LastAuto: c.last, Auto: sum}).save(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started := 0
+			w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&c.free), now: func() time.Time { return now }, log: &strings.Builder{},
+				file: fileLowDisk(yc), dismiss: diskDismiss(yc.Store), config: func() autoConfig { return autoConfig{Off: c.off, Free: autoFree, Every: autoEvery} },
+				start: func() error {
+					started++
+					// the pass holds the lock while it runs, as a real one does
+					unlock, _, err := lockDisk(dir)
+					t.Cleanup(unlock)
+					return err
+				}}
 			for range 3 {
-				w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: time.Now, log: &strings.Builder{}, file: fileLowDisk(c), dismiss: diskDismiss(c.Store)}
 				if err := w.tick(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			items := ownerItems(t, c)
-			want := 0
-			if free < disk.ClearFree {
-				want = 1
+			if (started == 1) != c.start || started > 1 {
+				t.Fatalf("started %d passes, want one %v", started, c.start)
 			}
-			if len(items) != want {
-				t.Fatalf("owner items %+v, want %d", items, want)
+			items := ownerItems(t, yc)
+			if (len(items) == 1) != c.item || len(items) > 1 {
+				t.Fatalf("owner items %+v, want one %v", items, c.item)
 			}
-			if want > 0 && (readDiskState(dir).Filed != items[0].Key() || !strings.Contains(items[0].Rec, "Automatic cleanup is off")) {
-				t.Fatalf("episode %+v, items %+v", readDiskState(dir), items)
+			for _, want := range c.says {
+				if !strings.Contains(items[0].Rec, want) {
+					t.Fatalf("item says %q, lacking %q", items[0].Rec, want)
+				}
 			}
 		})
+	}
+}
+
+func TestAPassThatNeverTookTheLockIsRetriedSoonAndFilesNothingMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	yc := diskCore(t, dir)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	free := 0.15
+	started := 0
+	w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: func() time.Time { return now }, log: &strings.Builder{},
+		file: fileLowDisk(yc), dismiss: diskDismiss(yc.Store), config: func() autoConfig { return autoConfig{Free: autoFree, Every: autoEvery} },
+		start: func() error { started++; return nil }}
+	for _, step := range []struct {
+		after   time.Duration
+		started int
+	}{{0, 1}, {time.Minute, 1}, {autoHandoff - time.Second, 1}, {autoHandoff, 2}} {
+		now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).Add(step.after)
+		if err := w.tick(); err != nil {
+			t.Fatal(err)
+		}
+		if started != step.started {
+			t.Fatalf("after %v: started %d, want %d", step.after, started, step.started)
+		}
+		if items := ownerItems(t, yc); len(items) != 0 {
+			t.Fatalf("after %v: filed %+v for a pass that never ran", step.after, items)
+		}
 	}
 }
 
@@ -67,7 +132,7 @@ func TestTheWatcherFilesASmallDiskUnderItsFloorUntilItReachesItsTarget(t *testin
 		steps []step
 		rec   string
 	}{
-		{"a 4 GiB disk", 4 * gib, []step{{gib / 2, 1}, {4 * gib * 22 / 100, 1}, {gib, 0}}, "/tmp has 12.5% free (512 MiB). Choose"},
+		{"a 4 GiB disk", 4 * gib, []step{{gib / 2, 1}, {4 * gib * 22 / 100, 1}, {gib, 0}}, "/tmp has 12.5% free (512 MiB). Automatic cleanup is off"},
 		{"a 2 GiB tmpfs", 2 * gib, []step{{gib / 4, 1}, {gib / 2, 0}}, "ym slot admissions below 410 MiB"},
 		{"a 30 GiB disk", 30 * gib, []step{{4 * gib, 1}, {5*gib + 1, 1}, {8 * gib, 0}}, "ym slot admissions below 5.0 GiB"},
 		{"a small disk with half free files nothing", 8 * gib, []step{{4 * gib, 0}}, ""},
@@ -108,7 +173,10 @@ func TestTheWatcherFilesNothingWhileAnExplicitPassRuns(t *testing.T) {
 	}
 	defer unlock()
 	free := 0.01
-	w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: time.Now, log: &strings.Builder{}, file: func(disk.Usage) (string, error) { t.Fatal("filed during explicit pass"); return "", nil }}
+	w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: time.Now, log: &strings.Builder{}, file: func(disk.Usage, diskState, autoConfig) (string, error) {
+		t.Fatal("filed during explicit pass")
+		return "", nil
+	}}
 	if err := w.tick(); err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +559,7 @@ func TestTheWatcherDoesNotRefilingWhenItsEpisodeStateCannotBeSaved(t *testing.T)
 	}
 	free := 0.15
 	filed := 0
-	w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: time.Now, log: &strings.Builder{}, file: func(disk.Usage) (string, error) { filed++; return "#1", nil }}
+	w := &diskWatcher{dir: dir, paths: []string{"/x"}, stat: usageAt(&free), now: time.Now, log: &strings.Builder{}, file: func(disk.Usage, diskState, autoConfig) (string, error) { filed++; return "#1", nil }}
 	if err := w.tick(); err == nil {
 		t.Fatal("failed persistence was not reported")
 	}

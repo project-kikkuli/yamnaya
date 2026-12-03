@@ -132,8 +132,12 @@ func (l launcher) gcWith(repos []string, dry, sizes bool, p launch.Policy) ([]la
 			repos = append(repos, filepath.Dir(rec.Worktree.GitDir))
 		}
 	}
+	held := cwdsNow
+	if p.Held != nil {
+		held = p.Held
+	}
 	// without the process table nothing can be shown unused, so nothing goes
-	dirs, err := cwdsNow()
+	dirs, err := held()
 	if err != nil {
 		return []launch.Swept{{Errors: []string{"cannot read the process table: " + err.Error()}}}, 0
 	}
@@ -149,7 +153,7 @@ func (l launcher) gcWith(repos []string, dry, sizes bool, p launch.Policy) ([]la
 	}
 	if p.Fresh == nil {
 		p.Fresh = func() ([]string, error) {
-			now, err := cwdsNow()
+			now, err := held()
 			if err != nil {
 				return nil, err
 			}
