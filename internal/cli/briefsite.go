@@ -30,8 +30,9 @@ type briefSite struct {
 	// board is the latest board; the queue reads it, so a page load does no scan of its own.
 	board *core.Board
 	// secret is the token this serve puts in its forms; acted holds when each row was acted on, which keeps it off the page until a later read shows how it stands.
-	secret string
-	acted  map[string]time.Time
+	secret      string
+	acted       map[string]time.Time
+	killReviews map[string]killReview
 	// public is the URL a proxy publishes the site at, as core.BriefsURL gives it; its path prefixes every link, and its host is
 	// answered along with addresses.
 	public string
@@ -84,6 +85,7 @@ func (s *briefSite) listen(ctx context.Context, addr string) error {
 
 type briefNode struct {
 	ID, Title, Kind, Repo, Standing, Artifact, Session string
+	KillRef                                            string
 	// page renders a brief as its brief.md holds it.
 	page func(core.Brief) string
 	// Remote says which host the brief is from and how old the read is.
@@ -151,8 +153,11 @@ func (s *briefSite) items(keep func(core.Item) bool) ([]itemView, error) {
 }
 
 type indexData struct {
-	Roots []briefNode
-	Queue queueView
+	Roots       []briefNode
+	Killed      []briefNode
+	KillChoices []killChoice
+	Token       string
+	Queue       queueView
 }
 
 // queueView is the owner's queue as the board draws it, from the same renderer.
@@ -470,6 +475,9 @@ func (s *briefSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, siteScript)
 		return
 	}
+	if s.serveKillSelection(w, r, path) {
+		return
+	}
 	if s.serveRowAction(w, r, path) {
 		return
 	}
@@ -510,6 +518,9 @@ func (s *briefSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if st, ok := steers[m.ID]; ok {
 			n.Plan = &st
 		}
+		if o.Active(m) {
+			n.KillRef = "node:" + m.ID
+		}
 		n.Shown = n.Fresh.Brief
 		if node, ok := findNode(board, m.ID); ok && n.Shown != nil {
 			n.Since = eventsSince(node, n.Shown.CreatedAt)
@@ -539,6 +550,18 @@ func (s *briefSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if o.Active(m) && (!here || !o.Active(parent)) {
 				d.Roots = append(d.Roots, build(m, 64, seen))
 			}
+		}
+		d.Roots, d.Killed = killBriefNodes(d.Roots)
+		for _, m := range o.Ordered() {
+			if g, ok := o.Goals[m.GoalID]; ok && g.State == core.GoalKilled {
+				d.Killed = append(d.Killed, build(m, 0, map[string]bool{}))
+			}
+		}
+		d.KillChoices = boardKillChoices(board)
+		d.Token, err = s.token()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
 		}
 		if d.Queue, err = s.queue(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -780,7 +803,7 @@ document.addEventListener("click", e => {
 		done();
 	});
 });
-setInterval(() => { if (getSelection().isCollapsed && !document.querySelector(".q details[open]")) location.reload() }, 15000);
+setInterval(() => { if (getSelection().isCollapsed && !document.querySelector("details[open], input[name=selection]:checked, body[data-confirmation]")) location.reload() }, 15000);
 `
 
 type copyButton struct{ Label, Text string }
@@ -791,7 +814,7 @@ const tags = `{{define "copy"}}<button class="copy" type="button" data-copy="{{.
 	`{{define "tags"}}<span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Fresh.Brief}}<span class="tag{{if .Since}} quiet{{end}}">brief v{{.Fresh.Brief.Version}}, {{.Age .Fresh.Brief.CreatedAt}}{{if .Since}}, {{.Since}}{{end}}</span>{{else}}<span class="tag">no brief</span>{{end}}{{if .Plan}}{{if .Plan.Adopted}}<span class="tag">plan r{{.Plan.Revision}}</span>{{else}}<span class="tag unadopted">steer r{{.Plan.Revision}} not adopted</span>{{end}}{{end}}{{end}}` +
 	`{{define "items"}}{{range .}}<div class="card"><a href="{{at "/i/"}}{{.Seq}}"><b>{{.Lead}}</b></a> <span class="tag">{{.Kind}}</span><span class="tag">{{.State}}</span>{{template "copy" (copy (print "item " .ID) .Text)}}<p class="sec">{{.Question}}</p><p class="meta">{{.ID}}</p></div>{{end}}{{end}}`
 
-const liveTmpl = `{{define "live"}}<div class="card">{{if .Goal}}<h2>Goal</h2><p class="sec">{{.Goal}}</p>{{end}}{{if .Direction}}<h2>Current direction</h2><p class="meta">Recorded {{.DirectionAt}}</p><p class="sec">{{.Direction}}</p>{{end}}<p><span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Moved}} moved {{.Moved}}{{end}}{{if .Asks}} · {{.Asks}} open ask{{if ne .Asks 1}}s{{end}}{{end}}{{if .Unadopted}} <span class="tag unadopted">{{.Unadopted}}</span>{{end}}</p>` +
+const liveTmpl = `{{define "live"}}<div class="card">{{if .Goal}}<h2>Goal</h2><p class="sec">{{.Goal}}</p>{{end}}{{if .Direction}}<h2>Current direction</h2><p class="meta">Recorded {{.DirectionAt}}</p><p class="sec">{{.Direction}}</p>{{end}}<p class="meta">Last send attempt: {{.WakeAttempted}}<br>Last wake delivered: {{.WakeDelivered}}<br>Last acknowledged: {{.WakeAcknowledged}}<br>Last activity: {{.LastActivity}}</p><p><span class="tag {{.Standing}}">{{.Standing}}</span>{{if .Moved}} moved {{.Moved}}{{end}}{{if .Asks}} · {{.Asks}} open ask{{if ne .Asks 1}}s{{end}}{{end}}{{if .Unadopted}} <span class="tag unadopted">{{.Unadopted}}</span>{{end}}</p>` +
 	`{{range .Timers}}<div class="meta">timer {{.}}</div>{{end}}` +
 	`{{range .Rows}}<div class="who"><b>{{.Who}}</b> <span class="tag {{.State}}">{{.State}}</span>{{if .Context}}<span class="meta">{{.Context}}</span>{{end}}{{if .Doing}}<div class="meta">{{.Doing}}</div>{{end}}{{if .Result}}<div class="meta">Last result{{if .ResultAt}}, {{.ResultAt}}{{end}}: {{.Result}}</div>{{end}}</div>{{end}}` +
 	`{{if .PRs}}<h2>Pull requests</h2>{{range .PRs}}<div><a href="{{.URL}}">{{.Label}}</a> <span class="meta">{{.State}}</span></div>{{end}}{{end}}` +
@@ -803,9 +826,9 @@ var indexPage = template.Must(template.New("index").Funcs(siteFuncs).Parse(tags 
 {{define "queuerow"}}<div class="qrow{{if .Check}} has-check{{end}}"><details name="queue"><summary><span class="line">{{.Line}}</span>{{if .Check}}<span class="line slot"> </span>{{else}}<span class="line">{{.Mark}}</span>{{end}}<span class="side">{{.Side}}</span></summary><div class="open">{{range .Detail}}<div>{{.}}</div>{{end}}{{if .Check}}<form id="do-{{.ID}}" method="post" action="{{at "/do/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"></form>{{end}}{{if .Act}}<form method="post" action="{{at "/accept/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"><button class="act" type="submit">{{.Act}}</button></form>{{end}}{{if .Done}}<form method="post" action="{{at "/done/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"><button class="act" type="submit">done</button></form>{{end}}{{if .Later}}<form method="post" action="{{at "/later/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="tz"><span>later</span><button class="act alt" type="submit" name="when" value="1h">1h</button><button class="act alt" type="submit" name="when" value="tonight">tonight</button><button class="act alt" type="submit" name="when" value="tomorrow">tomorrow</button></form>{{end}}{{if .Rank}}<form method="post" action="{{at "/rank/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"><span>move</span><button class="act alt" type="submit" name="dir" value="top">top</button><button class="act alt" type="submit" name="dir" value="up">up</button><button class="act alt" type="submit" name="dir" value="down">down</button></form>{{end}}{{if .Reply}}<form method="post" action="{{at "/reply/"}}{{.ID}}"><input type="hidden" name="token" value="{{.Token}}"><input class="say" type="text" name="text" required aria-label="reply" placeholder="reply"><button class="act alt" type="submit">reply</button></form>{{end}}{{if .Command}}<div><code>{{.Command}}</code>{{template "copy" (copy "command" .Command)}}</div>{{end}}{{if .Link}}<div><a href="{{if eq (slice .Link 0 1) "/"}}{{at .Link}}{{else}}{{.Link}}{{end}}">{{.LinkText}}</a></div>{{end}}</div></details>{{if .Check}}<button class="check" type="submit" form="do-{{.ID}}" aria-label="{{.CheckLabel}}">{{.Mark}}</button>{{end}}</div>{{end}}
 <div class="q"><div class="line">{{.Queue.Header}}</div>{{range .Queue.Rows}}{{template "queuerow" .}}{{end}}
 {{if .Queue.Later}}<details><summary>later {{len .Queue.Later}} ▾</summary>{{range .Queue.Later}}{{template "queuerow" .}}{{end}}</details>{{end}}</div>
-<h1>Briefs</h1><p class="meta">Every goal and chief ym runs. Refreshes every 15 seconds while no text is selected and no row is open.</p>
-{{define "tree"}}<ul>{{range .}}<li><a href="{{at "/b/"}}{{.ID}}"><b>{{if eq .Kind "chief"}}chief {{.Title}}{{else}}{{.Kind}}{{end}}</b></a> {{if ne .Kind "chief"}}{{.Title}}{{end}}<br>{{template "tags" .}}{{if .Fresh.Brief}}{{template "copy" (copy (print .Name " brief") .Markdown)}}<div class="meta">{{.Fresh.Brief.Assessment}}</div>{{end}}{{if .Reports}}{{template "tree" .Reports}}{{end}}</li>{{end}}</ul>{{end}}
-{{if .Roots}}{{template "tree" .Roots}}{{else}}<p>No goals. Start one with <code>ym goal "&lt;ask&gt;"</code>.</p>{{end}}
+<form id="bulk-selection" method="post" action="{{at "/kill/review"}}"><input type="hidden" name="token" value="{{.Token}}"><button type="submit">Review selected kill</button></form><h1>Briefs</h1><p class="meta">Every goal and chief ym runs. Refreshes every 15 seconds while no text is selected and no row is open.</p>
+{{define "tree"}}<ul>{{range .}}<li>{{if .KillRef}}<input type="checkbox" form="bulk-selection" name="selection" value="{{.KillRef}}" aria-label="Select {{.Title}}">{{end}}<a href="{{at "/b/"}}{{.ID}}"><b>{{if eq .Kind "chief"}}chief {{.Title}}{{else}}{{.Kind}}{{end}}</b></a> {{if ne .Kind "chief"}}{{.Title}}{{end}}<br>{{template "tags" .}}{{if .Fresh.Brief}}{{template "copy" (copy (print .Name " brief") .Markdown)}}<div class="meta">{{.Fresh.Brief.Assessment}}</div>{{end}}{{if .Reports}}{{template "tree" .Reports}}{{end}}</li>{{end}}</ul>{{end}}
+{{if .Killed}}<details><summary>Killed ({{len .Killed}})</summary>{{template "tree" .Killed}}</details>{{end}}{{if .KillChoices}}<details><summary>Sessions and remote goals</summary>{{range .KillChoices}}<p><label><input type="checkbox" form="bulk-selection" name="selection" value="{{.Ref}}"> {{.Label}}</label></p>{{end}}</details>{{end}}{{if .Roots}}{{template "tree" .Roots}}{{else}}<p>No goals. Start one with <code>ym goal "&lt;ask&gt;"</code>.</p>{{end}}
 </body></html>`))
 
 var itemPage = template.Must(template.New("item").Funcs(siteFuncs).Parse(tags + `<!doctype html><html><head><title>{{.Lead}} item</title>` + siteStyle + `</head><body>

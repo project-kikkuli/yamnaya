@@ -80,7 +80,13 @@ func (m Model) prepareView() viewPage {
 	}
 	bodyModel.width = m.tableWidth()
 	var body viewPage
-	switch m.mode {
+	displayMode := m.mode
+	if displayMode == modeConfirm && len(m.confirmDetails) == 0 {
+		displayMode = m.back
+	}
+	switch displayMode {
+	case modeConfirm:
+		body = textPage(ansi.Wrap(strings.Join(m.confirmDetails, "\n"), bodyModel.width, " "), "")
 	case modeHelp:
 		text, _ := bodyModel.helpView(bodyModel.width)
 		body = textPage(ansi.Wrap(text, bodyModel.width, " "), "")
@@ -137,7 +143,7 @@ func (m Model) prepareView() viewPage {
 		height = max(12, m.height-m.height/4)
 	}
 	room := max(1, height-len(foot))
-	if (m.mode == modeHelp || m.mode == modeScreen || m.mode == modeAgent && (len(m.rows()) == 0 || m.agentPaging)) && len(lines) > room && room > top {
+	if (m.mode == modeConfirm || m.mode == modeHelp || m.mode == modeScreen || m.mode == modeAgent && (len(m.rows()) == 0 || m.agentPaging)) && len(lines) > room && room > top {
 		start := min(m.scrollY, len(lines)-room)
 		lines = append(lines[:top:top], lines[top+start:min(len(lines), start+room)]...)
 	} else if len(lines) > room {
@@ -290,8 +296,11 @@ func machineLines(mc core.Machine, now time.Time, width int) string {
 
 func (m Model) footer() []string {
 	var lines []string
+	if m.mode == modeList || m.mode == modeChief || m.mode == modeGoal {
+		lines = append(lines, pal.dim.Render(" "+m.selectionHint()))
+	}
 	if m.mode == modeConfirm {
-		lines = append(lines, " "+pal.bold.Render(m.ask)+" y/n")
+		lines = append(lines, " "+pal.bold.Render(m.ask)+" y/n · ↑↓ scroll")
 		return lines
 	}
 	if m.mode == modeHelp && (m.helpTyping || m.helpQ != "") {

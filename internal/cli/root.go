@@ -203,6 +203,7 @@ func NewRoot() *cobra.Command {
 		gcCmd(with),
 		diskCmd(with),
 		killCmd(routed),
+		killSelectionCmd(with),
 		launchedCmd(with),
 		linkLaunchCmd(with), workReceiveCmd(with), workAuthorizeCmd(with),
 		adoptCmd(with),

@@ -3,6 +3,8 @@ package core
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -202,13 +204,22 @@ func (c *Core) KillTargets(b Board, ref string) (Manager, []Live, error) {
 
 // KillGoal kills the goal ref names, its manager, every agent working for it and its verifier, and shows it killed until it
 // leaves the goal tree as a done goal does; on a chief it retires the chief alone, its reports reporting one level up.
-func (c *Core) KillGoal(b Board, ref string) (string, error) {
+func (c *Core) KillGoal(b Board, ref string) (string, error) { return c.killGoal(b, ref, nil) }
+
+func (c *Core) killGoal(b Board, ref string, expected []string) (string, error) {
 	if host, rest, ok := c.remoteHost(ref); ok {
 		return c.RunOrRelay(host, "kill", "--yes", rest)
 	}
 	m, targets, err := c.KillTargets(b, ref)
 	if err != nil {
 		return "", err
+	}
+	if expected != nil {
+		actual := killSessionKeys(targets)
+		sort.Strings(actual)
+		if !slices.Equal(actual, expected) {
+			return "", errors.New("the goal target list changed; review the affected work again")
+		}
 	}
 	o, err := c.LoadOrg()
 	if err != nil {

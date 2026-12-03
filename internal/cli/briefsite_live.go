@@ -11,14 +11,15 @@ import (
 
 // liveView is what the latest board says about a goal or chief now, with no model's help; a chief's Reports roll its reports up.
 type liveView struct {
-	ID, Name, Standing, Moved, Unadopted string
-	Goal, Direction, DirectionAt         string
-	Asks                                 int
-	Timers                               []string
-	Rows                                 []liveRow
-	PRs                                  []livePR
-	Events                               []liveEvent
-	Reports                              []liveView
+	ID, Name, Standing, Moved, Unadopted                         string
+	WakeAttempted, WakeDelivered, WakeAcknowledged, LastActivity string
+	Goal, Direction, DirectionAt                                 string
+	Asks                                                         int
+	Timers                                                       []string
+	Rows                                                         []liveRow
+	PRs                                                          []livePR
+	Events                                                       []liveEvent
+	Reports                                                      []liveView
 }
 
 // liveRow is the manager or one agent: its state, latest tool call and its age, latest result line, and context size.
@@ -59,11 +60,16 @@ func (s *briefSite) liveFacts(steers map[string]core.Steer, asOf time.Time) (liv
 func (f liveFacts) view(n core.Node) liveView {
 	m := n.Manager
 	v := liveView{ID: m.Shown(), Name: m.Name, Standing: n.Standing}
+	v.WakeAttempted = observationTime(f.now, n.WakeAttemptedAt)
+	v.WakeDelivered = observationTime(f.now, n.WakeDeliveredAt)
+	v.WakeAcknowledged = observationTime(f.now, n.WakeAcknowledgedAt)
+	v.LastActivity = "not observed"
 	if n.Goal != nil {
 		v.Name = n.Goal.Shown()
 		v.Goal = n.Goal.Ask
 		if !n.Goal.LastMovedAt.IsZero() {
 			v.Moved = ageAt(f.now, n.Goal.LastMovedAt)
+			v.LastActivity = observationTime(f.now, n.Goal.LastMovedAt)
 		}
 	}
 	for _, it := range f.items {
@@ -224,4 +230,11 @@ func snapshotAge(t time.Time) string {
 		return fmt.Sprintf("%ds ago", max(0, int(d.Seconds())))
 	}
 	return ageAt(time.Now(), t)
+}
+
+func observationTime(now, at time.Time) string {
+	if at.IsZero() {
+		return "not observed"
+	}
+	return at.Local().Format("Jan 2 15:04:05 MST") + " (" + ageAt(now, at) + ")"
 }

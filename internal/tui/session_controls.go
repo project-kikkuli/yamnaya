@@ -82,10 +82,11 @@ func (m Model) rowDying(r row) bool {
 
 // weighedMsg carries what a kill would end, counted off the UI thread, to ask before it runs.
 type weighedMsg struct {
-	ask  string
-	keys []string
-	run  func() (string, error)
-	err  error
+	details []string
+	ask     string
+	keys    []string
+	run     func() (string, error)
+	err     error
 }
 
 // killedMsg reports a kill's teardown, run off the UI thread, ending the rows it marked dying.

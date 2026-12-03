@@ -148,6 +148,45 @@ func (m Model) uiTree() []treeNode {
 }
 
 func (m Model) boardTree() []treeNode {
+	nodes := m.unfoldedBoardTree()
+	if m.listMode() != modeList && m.listMode() != modeChief {
+		return nodes
+	}
+	var killed []treeNode
+	var partition func([]treeNode) []treeNode
+	partition = func(ns []treeNode) []treeNode {
+		var out []treeNode
+		for _, n := range ns {
+			if n.row.node != nil && n.row.node.Goal != nil && n.row.node.Goal.State == core.GoalKilled {
+				var continuing, ended []treeNode
+				for _, ch := range n.children {
+					if ch.row.node != nil && ch.row.session == nil {
+						continuing = append(continuing, ch)
+					} else {
+						ended = append(ended, ch)
+					}
+				}
+				liveChildren := partition(continuing)
+				n.children = ended
+				killed = append(killed, n)
+				out = append(out, liveChildren...)
+				continue
+			}
+			n.children = partition(n.children)
+			out = append(out, n)
+		}
+		return out
+	}
+	nodes = partition(nodes)
+	if len(killed) > 0 {
+		h := heading("killed", fmt.Sprintf("KILLED (%d)", len(killed)), killed)
+		h.row.initialClosed = true
+		nodes = append(nodes, h)
+	}
+	return nodes
+}
+
+func (m Model) unfoldedBoardTree() []treeNode {
 	switch m.listMode() {
 	case modeAgent:
 		return m.agentSections()
@@ -541,7 +580,7 @@ func (m Model) renderTree(rows []row) viewPage {
 		for j, line := range lines {
 			if j == 0 {
 				mark := m.mark(i)
-				if r.node != nil && m.picked[r.node.Manager.ID] && !m.dyingAt[i] {
+				if (r.node != nil && m.picked[r.node.Manager.ID] || m.killPicked[bulkRowRef(r)]) && !m.dyingAt[i] {
 					mark = mark[:len(mark)-1] + "*"
 				}
 				line = mark + indent + indicator + ansi.Cut(line, 3, ansi.StringWidth(line))

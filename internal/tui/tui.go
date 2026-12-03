@@ -117,7 +117,9 @@ type Model struct {
 	// feedFrom is when the open goal view was entered: news read from then on stays marked new while it shows.
 	feedFrom time.Time
 	// picked are the managers and chiefs space selected; s sends to all of them.
-	picked map[string]bool
+	picked         map[string]bool
+	killPicked     map[string]bool
+	confirmDetails []string
 	// folds overrides the initial visibility of containers for this UI session.
 	folds       map[string]bool
 	searchFolds map[string]bool
@@ -439,6 +441,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.board, m.loaded, m.err, m.nicks, m.trouble = msg.board, true, nil, msg.nicks, msg.trouble
 			m.queued, m.pn.relays = queued(msg.relays, msg.board), msg.relays
+			for id := range m.picked {
+				if n, ok := m.board.Node(id); ok && n.Goal != nil && n.Goal.Ended() {
+					delete(m.picked, id)
+				}
+			}
 			m.themed(msg)
 			m.fallen(time.Now())
 		}
@@ -482,8 +489,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return killedMsg{keys, said, err}
 		})
 		m.marks = keys
+		m.confirmDetails = msg.details
+		m.scrollY = 0
 		return m, nil
 	case killedMsg:
+		if msg.err == nil {
+			m.picked, m.killPicked = nil, nil
+		}
 		m.settled(msg.keys, msg.err != nil)
 		for _, k := range msg.keys {
 			delete(m.killing, k)
@@ -492,6 +504,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.message = msg.message
 		if msg.err != nil {
 			m.message = "error: " + msg.err.Error()
+			if msg.message != "" {
+				m.message += "; completed: " + msg.message
+			}
 		}
 		return m, m.refresh(false)
 	case actMsg:
@@ -918,6 +933,18 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case modeConfirm:
 		switch k.String() {
+		case "down", "j":
+			m.scrollY++
+			return m, nil
+		case "up", "k":
+			m.scrollY = max(0, m.scrollY-1)
+			return m, nil
+		case "pgdown", "space":
+			m.scrollY += max(1, m.height/2)
+			return m, nil
+		case "pgup":
+			m.scrollY = max(0, m.scrollY-max(1, m.height/2))
+			return m, nil
 		case "y":
 			m.mode, m.message = m.back, ""
 			m.fell(m.marks, time.Now())
@@ -983,6 +1010,9 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.message = ""
+	if next, cmd, handled := m.bulkKillKey(k); handled {
+		return next, cmd
+	}
 	if next, cmd, handled := m.goalKey(k); handled {
 		return next, cmd
 	}
@@ -1350,6 +1380,7 @@ func (m Model) toggleOff(r row) (tea.Model, tea.Cmd) {
 // confirm asks ask on the footer; y runs yes, n or esc cancels.
 func (m *Model) confirm(ask string, yes tea.Cmd) {
 	m.ask, m.yes, m.back, m.mode, m.marks = ask, yes, m.mode, modeConfirm, nil
+	m.confirmDetails = nil
 }
 
 func (m *Model) show(key, text string) {

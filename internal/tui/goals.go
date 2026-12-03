@@ -289,7 +289,8 @@ func (m Model) nodeLines(i int, n core.Node, depth int) string {
 	}
 	var meta []string
 	if n.Goal != nil {
-		meta = append(meta, "moved "+age(m.board.At, n.Goal.LastMovedAt))
+		meta = append(meta, "activity "+observedTime(m.board.At, n.Goal.LastMovedAt))
+		meta = append(meta, "wake delivered "+observedTime(m.board.At, n.WakeDeliveredAt), "acknowledged "+observedTime(m.board.At, n.WakeAcknowledgedAt))
 		if n.Goal.State == core.GoalDone && n.Goal.Summary != "" {
 			meta = append(meta, "done: "+n.Goal.Summary)
 		}
@@ -565,6 +566,10 @@ func (m Model) goalView() viewPage {
 	b.WriteString(fmt.Sprintf(" %s  %s  %s  %s\n", pal.bold.Render("GOAL "+g.Shown()), standStyle[n.Standing](n.Standing), filepath.Base(g.Repo), pal.dim.Render("moved "+age(m.board.At, g.LastMovedAt))))
 	b.WriteString(" " + ansi.Wrap(g.Ask, max(20, m.width-2), " ") + "\n")
 	m.field(&b, "manager", managerState(m.board, n))
+	m.field(&b, "send attempt", observedTime(m.board.At, n.WakeAttemptedAt))
+	m.field(&b, "wake delivered", observedTime(m.board.At, n.WakeDeliveredAt))
+	m.field(&b, "acknowledged", observedTime(m.board.At, n.WakeAcknowledgedAt))
+	m.field(&b, "activity", observedTime(m.board.At, g.LastMovedAt))
 	m.field(&b, "plan", m.planField(n))
 	m.field(&b, "brief", briefMeta(m.board.At, n)+"  "+core.BriefURL(n.Manager.Ref())+pal.dim.Render("  b shows it, W opens the page"))
 	if url, ok := m.artifact(n); ok {
@@ -783,6 +788,9 @@ func (m Model) goalKey(k tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	case "space":
+		if n.Goal != nil && n.Goal.Ended() {
+			return m, nil, true
+		}
 		if r.node == nil {
 			return m, nil, false
 		}
