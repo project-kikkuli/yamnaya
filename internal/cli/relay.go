@@ -130,8 +130,9 @@ func relayHosts(ctx context.Context, c *core.Core) error {
 	r := newRemoteHosts(due, 0, nil)
 	r.ctx = ctx
 	r.synced = func(host string, err error) { relayBackoff.note(host, err, time.Now()) }
+	c.SawPool = pools.saw
 	err = c.SyncRelays(due, r)
-	return errors.Join(err, pushes.check(c, due))
+	return errors.Join(err, pushes.check(c, due), pools.check(c, due))
 }
 
 const (

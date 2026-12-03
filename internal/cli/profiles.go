@@ -138,6 +138,7 @@ func profilesCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 		return nil
 	})}
 	cmd.AddCommand(add, login, remove, def)
+	cmd.AddCommand(poolCmds(with)...)
 	return cmd
 }
 func recordProfile(rec launch.Record) profile.Profile {
@@ -286,6 +287,9 @@ func profileUsable(p profile.Profile, ls []core.Limit, now time.Time) bool {
 	}
 	return true
 }
+
+// provisionProfile readies a profile's root: ym's skill, for Claude Code the statusline, and the user's rules file, each linked
+// to the one the default login reads.
 func provisionProfile(p profile.Profile) error {
 	if p.ID == "default" || p.Root == "" {
 		return nil
@@ -293,18 +297,28 @@ func provisionProfile(p profile.Profile) error {
 	if err := os.MkdirAll(p.Root, 0700); err != nil {
 		return err
 	}
+	home, _ := os.UserHomeDir()
 	if p.Harness == "claude" {
 		self, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		home, _ := os.UserHomeDir()
 		if _, err = wireProfileStatusline(p.Root, home, self); err != nil {
 			return err
 		}
 	}
 	target := filepath.Join(p.Root, "skills", "ym")
-	if _, err := os.Lstat(target); os.IsNotExist(err) {
+	shared := filepath.Join(home, ".agents", "skills", "ym")
+	if _, err := os.Stat(shared); err == nil {
+		if info, err := os.Lstat(target); err == nil && info.IsDir() {
+			if err = os.RemoveAll(target); err != nil {
+				return err
+			}
+		}
+		if err = symlink(target, shared); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(target); os.IsNotExist(err) {
 		if err = writeSkill(target); err != nil {
 			return err
 		}
@@ -321,12 +335,24 @@ func provisionProfile(p profile.Profile) error {
 	if p.Harness == "claude" {
 		name = "CLAUDE.md"
 	}
-	source := filepath.Join(defaults.Root, name)
-	dest := filepath.Join(p.Root, name)
-	if _, err := os.Stat(source); err == nil {
-		if _, err = os.Lstat(dest); os.IsNotExist(err) {
-			return os.Symlink(source, dest)
+	sources := []string{filepath.Join(defaults.Root, name)}
+	for _, r := range profile.RulesList(home) {
+		if rest, ok := strings.CutPrefix(r, "~/"); ok {
+			r = filepath.Join(home, rest)
 		}
+		if filepath.Base(r) == name {
+			sources = append(sources, r)
+		}
+	}
+	dest := filepath.Join(p.Root, name)
+	for _, source := range sources {
+		if _, err := os.Stat(source); err != nil || source == dest {
+			continue
+		}
+		if info, err := os.Lstat(dest); err == nil && info.Mode()&os.ModeSymlink == 0 {
+			return nil
+		}
+		return symlink(dest, source)
 	}
 	return nil
 }

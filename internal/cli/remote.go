@@ -196,8 +196,7 @@ func remoteInstallCmd() *cobra.Command {
 				return err
 			}
 			setup := `mkdir -p ~/.local/bin && ` +
-				`{ bash -lc 'command -v ym' >/dev/null 2>&1 || { f=~/.profile; [ -f ~/.bash_profile ] && f=~/.bash_profile; printf '\n[ -d "$HOME/.local/bin" ] && PATH="$HOME/.local/bin:$PATH"\n' >> "$f"; }; } && ` +
-				remoteBin + ` install --statusline && { ` + remoteBin + ` service keep || ` + remoteBin + ` service ensure; }`
+				`{ bash -lc 'command -v ym' >/dev/null 2>&1 || { f=~/.profile; [ -f ~/.bash_profile ] && f=~/.bash_profile; printf '\n[ -d "$HOME/.local/bin" ] && PATH="$HOME/.local/bin:$PATH"\n' >> "$f"; }; }`
 			var stdin io.Reader
 			if !current {
 				stdin = gzipped(bin)
@@ -205,6 +204,14 @@ func remoteInstallCmd() *cobra.Command {
 			}
 			c := exec.Command(sshBin(), host, setup)
 			c.Stdin, c.Stdout, c.Stderr = stdin, out, cmd.ErrOrStderr()
+			if err := c.Run(); err != nil {
+				return fmt.Errorf("install on %s: %w", host, err)
+			}
+			if err := seedPool(host); err != nil {
+				return fmt.Errorf("account pool for %s: %w", host, err)
+			}
+			c = exec.Command(sshBin(), host, remoteBin+` install --statusline && { `+remoteBin+` service keep || `+remoteBin+` service ensure; }`)
+			c.Stdout, c.Stderr = out, cmd.ErrOrStderr()
 			if err := c.Run(); err != nil {
 				return fmt.Errorf("install on %s: %w", host, err)
 			}

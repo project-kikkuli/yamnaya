@@ -29,6 +29,10 @@ type Profile struct {
 	Explicit         bool   `json:"explicit,omitempty"`
 	SecureStorage    string `json:"secure_storage,omitempty"`
 	SecureStorageSet bool   `json:"secure_storage_set,omitempty"`
+	// Pushed is a login the owner's host pool sent here; only a pool push replaces or removes it.
+	Pushed bool `json:"pushed,omitempty"`
+	// Pooled is a login another service keeps under pooledClaudeDir, offered here but never saved.
+	Pooled bool `json:"pooled,omitempty"`
 }
 
 func ID(id string) string {
@@ -90,12 +94,13 @@ func load(dir string, persist bool) ([]Profile, error) {
 	}
 	saved, err := readDecoded(path(dir), decodeSaved)
 	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
+		err = nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	out = append(out, saved...)
+	out = append(out, pooledClaude(out)...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Harness != out[j].Harness {
 			return out[i].Harness < out[j].Harness
@@ -224,7 +229,7 @@ func Add(dir string, p Profile) error {
 	}
 	saved := []Profile{}
 	for _, q := range ps {
-		if q.ID != "default" {
+		if q.ID != "default" && !q.Pooled {
 			saved = append(saved, q)
 		}
 	}

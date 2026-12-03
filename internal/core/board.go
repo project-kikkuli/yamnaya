@@ -89,6 +89,9 @@ type Core struct {
 	OwnReport func() *RelayUsage
 	// Version names the ym build this host runs, which each relay round trip tells the other host; nil tells none.
 	Version func() string
+	// PoolDigest names the account pool this host last took, which each relay reply reports; SawPool hears another host's.
+	PoolDigest func() string
+	SawPool    func(host, digest string)
 	// RunSelf runs this host's ym with args, for a relay that asks for a ym command; nil refuses such relays.
 	RunSelf func(args ...string) (string, error)
 	// Requester is the session running this ym, which hears how a command it queues for another host turns out; nil or "" is none.

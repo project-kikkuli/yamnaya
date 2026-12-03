@@ -1,0 +1,208 @@
+package profile
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func jwt(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "e30." + base64.RawURLEncoding.EncodeToString(b) + ".sig"
+}
+
+func codexLogin(t *testing.T, root, user, email, refresh string, exp time.Time) {
+	t.Helper()
+	auth := map[string]any{"auth_mode": "chatgpt", "OPENAI_API_KEY": nil, "last_refresh": "2026-01-01T00:00:00Z", "tokens": map[string]any{
+		"id_token":      jwt(t, map[string]any{"email": email, "https://api.openai.com/auth": map[string]any{"chatgpt_user_id": user, "chatgpt_account_id": "acct-" + user}}),
+		"access_token":  jwt(t, map[string]any{"exp": exp.Unix(), "client_id": "app_test"}),
+		"refresh_token": refresh,
+		"account_id":    "acct-" + user,
+	}}
+	b, _ := json.Marshal(auth)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "auth.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPoolReachesAnotherHostWithoutRefreshTokensAndFollowsRemovals(t *testing.T) {
+	src := isolated(t)
+	home := t.TempDir()
+	codexLogin(t, os.Getenv("CODEX_HOME"), "u1", "Me@Example.com", "rt-default-secret", time.Now().Add(240*time.Hour))
+	work := filepath.Join(t.TempDir(), "work")
+	codexLogin(t, work, "u2", "work@example.com", "rt-work-secret", time.Now().Add(240*time.Hour))
+	if err := Add(src, Profile{Harness: "codex", ID: "work", Root: work}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, ".claude", "CLAUDE.md"), "rules\n@~/.agents/AGENTS.md\n@~/../escape.md\n")
+	write(t, filepath.Join(home, ".agents", "AGENTS.md"), "shared rules\n")
+
+	b, err := BuildBundle(src, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(b)
+	if strings.Contains(string(raw), "secret") {
+		t.Fatal("bundle carries a refresh token")
+	}
+	again, _ := BuildBundle(src, home)
+	if again.Digest != b.Digest {
+		t.Fatal("unchanged pool changed its digest")
+	}
+	source, _ := Load(src)
+
+	dst := filepath.Join(t.TempDir(), "host")
+	hostHome := t.TempDir()
+	own := filepath.Join(t.TempDir(), "own")
+	codexLogin(t, own, "u9", "own@example.com", "rt-own", time.Now().Add(240*time.Hour))
+	if err := Add(dst, Profile{Harness: "codex", ID: "work", Root: own}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(dst, hostHome, b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed, err := Find(got, "codex", "me-example-com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := Find(source, "codex", "")
+	if pushed.Account == "" || pushed.Account != Identity(Profile{Harness: "codex", ID: "x", Root: os.Getenv("CODEX_HOME")}) || mine.Root == pushed.Root {
+		t.Fatalf("pushed login %+v is not the source's account", pushed)
+	}
+	info, err := os.Stat(filepath.Join(pushed.Root, "auth.json"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("pushed auth.json mode %v %v", info, err)
+	}
+	if kept, _ := Find(got, "codex", "work"); kept.Root != canonical(own) || kept.Pushed {
+		t.Fatalf("the host's own work login was replaced: %+v", kept)
+	}
+	for rel, want := range map[string]string{".claude/CLAUDE.md": "rules\n@~/.agents/AGENTS.md\n@~/../escape.md\n", ".agents/AGENTS.md": "shared rules\n"} {
+		if b, err := os.ReadFile(filepath.Join(hostHome, rel)); err != nil || string(b) != want {
+			t.Fatalf("%s on host: %q %v", rel, b, err)
+		}
+	}
+	if PoolDigest(dst) != b.Digest {
+		t.Fatal("host does not report the pool it took")
+	}
+
+	if err := os.Remove(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	smaller, err := BuildBundle(src, home)
+	if err != nil || smaller.Digest == b.Digest {
+		t.Fatalf("removing a login left the digest: %v", err)
+	}
+	if err := Apply(dst, hostHome, smaller); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = Load(dst)
+	if _, err := Find(got, "codex", "me-example-com"); err == nil {
+		t.Fatal("removed login still offered on the host")
+	}
+	if _, err := os.Stat(filepath.Join(pushed.Root, "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("removed login's auth.json stayed: %v", err)
+	}
+	if _, err := Find(got, "codex", "work"); err != nil {
+		t.Fatal("the host's own login went with the removal")
+	}
+}
+
+func TestRefreshCodexRotatesOnlyLoginsNearExpiry(t *testing.T) {
+	dir := isolated(t)
+	var asked []map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &body)
+		asked = append(asked, body)
+		json.NewEncoder(w).Encode(map[string]string{"access_token": "new.access.token", "refresh_token": "rt-rotated", "id_token": "new.id.token"})
+	}))
+	defer srv.Close()
+	old := CodexTokenURL
+	CodexTokenURL = srv.URL
+	defer func() { CodexTokenURL = old }()
+	now := time.Now()
+	codexLogin(t, os.Getenv("CODEX_HOME"), "u1", "a@example.com", "rt-near", now.Add(48*time.Hour))
+	far := filepath.Join(t.TempDir(), "far")
+	codexLogin(t, far, "u2", "b@example.com", "rt-far", now.Add(200*time.Hour))
+	if err := Add(dir, Profile{Harness: "codex", ID: "far", Root: far}); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := RefreshCodex(dir, 72*time.Hour, now, srv.Client())
+	if err != nil || len(ids) != 1 || ids[0] != "default" {
+		t.Fatalf("refreshed %v %v", ids, err)
+	}
+	if len(asked) != 1 || asked[0]["refresh_token"] != "rt-near" || asked[0]["client_id"] != "app_test" || asked[0]["grant_type"] != "refresh_token" {
+		t.Fatalf("token request %v", asked)
+	}
+	var auth struct {
+		Mode   string            `json:"auth_mode"`
+		Tokens map[string]string `json:"tokens"`
+	}
+	b, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json"))
+	if err := json.Unmarshal(b, &auth); err != nil || auth.Mode != "chatgpt" || auth.Tokens["refresh_token"] != "rt-rotated" || auth.Tokens["access_token"] != "new.access.token" || auth.Tokens["account_id"] != "acct-u1" {
+		t.Fatalf("rewritten login %+v %v", auth, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(far, "auth.json")); !strings.Contains(string(b), "rt-far") {
+		t.Fatal("a login far from expiry was refreshed")
+	}
+}
+
+func TestPooledClaudeLoginsAreOfferedButNeverSaved(t *testing.T) {
+	dir := isolated(t)
+	home, _ := os.UserHomeDir()
+	write(t, filepath.Join(home, pooledClaudeDir, "alice-example-com", ".credentials.json"), "{}")
+	write(t, filepath.Join(home, pooledClaudeDir, "delisted", "settings.json"), "{}")
+	if err := Add(dir, Profile{Harness: "claude", ID: "mine", Root: filepath.Join(t.TempDir(), "mine")}); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Find(ps, "claude", "alice-example-com")
+	if err != nil || p.Root != canonical(filepath.Join(home, pooledClaudeDir, "alice-example-com")) || p.Environment(nil)[0] != "CLAUDE_CONFIG_DIR="+p.Root {
+		t.Fatalf("pooled login %+v %v", p, err)
+	}
+	if _, err := Find(ps, "claude", "delisted"); err == nil {
+		t.Fatal("a pooled root without a login is offered")
+	}
+	if err := Remove(dir, "claude", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(home, pooledClaudeDir)); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ = Load(dir)
+	if _, err := Find(ps, "claude", "alice-example-com"); err == nil {
+		t.Fatal("a pooled login was saved as the host's own")
+	}
+}

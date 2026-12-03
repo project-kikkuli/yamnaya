@@ -93,3 +93,14 @@ func TestEachHostLearnsTheBuildOfEveryHostItTradesRelaysWith(t *testing.T) {
 		t.Errorf("b heard builds %+v (%v), want a's", theirs, err)
 	}
 }
+
+func TestOwnerHostHearsThePoolEachHostHolds(t *testing.T) {
+	f := newFleet(t)
+	f.b.core.PoolDigest = func() string { return "pool-1" }
+	heard := map[string]string{}
+	f.a.core.SawPool = func(host, digest string) { heard[host] = digest }
+	f.sync(t)
+	if len(heard) != 2 || heard["b"] != "pool-1" || heard["c"] != "" {
+		t.Errorf("a heard pools %v, want b's pool-1 and c holding none", heard)
+	}
+}

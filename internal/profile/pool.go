@@ -1,0 +1,297 @@
+package profile
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// pooledClaudeDir holds one Claude config root per account that the workstation service keeps logged in and refreshed.
+const pooledClaudeDir = ".claude-users"
+
+// Bundle is what the owner's host sends every other host: its Codex logins without refresh tokens, and its rules files.
+type Bundle struct {
+	Codex  []PooledLogin `json:"codex"`
+	Rules  []RulesFile   `json:"rules"`
+	Digest string        `json:"digest"`
+}
+
+type PooledLogin struct {
+	ID    string          `json:"id"`
+	Label string          `json:"label"`
+	Auth  json.RawMessage `json:"auth"`
+}
+
+// RulesFile is a file under the home directory, by its path relative to home.
+type RulesFile struct {
+	Path    string `json:"path"`
+	Content []byte `json:"content"`
+}
+
+func pooledClaude(known []Profile) []Profile {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	entries, _ := os.ReadDir(filepath.Join(home, pooledClaudeDir))
+	var out []Profile
+	for _, e := range entries {
+		root := filepath.Join(home, pooledClaudeDir, e.Name())
+		if !e.IsDir() || !validID.MatchString(e.Name()) || e.Name() == "default" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, ".credentials.json")); err != nil {
+			continue
+		}
+		taken := slices.ContainsFunc(known, func(p Profile) bool {
+			return p.Harness == "claude" && (p.ID == e.Name() || canonical(p.Root) == canonical(root))
+		})
+		if !taken {
+			out = append(out, Profile{Harness: "claude", ID: e.Name(), Label: e.Name(), Root: canonical(root), Explicit: true, Pooled: true})
+		}
+	}
+	return out
+}
+
+// RulesList is the configured rules files, one per line in ~/.config/yamnaya/rules, else each harness's user rules entry point.
+func RulesList(home string) []string {
+	b, err := os.ReadFile(filepath.Join(home, ".config", "yamnaya", "rules"))
+	if err != nil {
+		return []string{"~/.claude/CLAUDE.md", "~/.agents/AGENTS.md"}
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+var include = regexp.MustCompile(`^@(\S+)\s*$`)
+
+// rulesFiles reads each listed file and every file it @-includes, keeping those under home.
+func rulesFiles(home string, list []string) ([]RulesFile, error) {
+	var out []RulesFile
+	seen := map[string]bool{}
+	var visit func(name, from string) error
+	visit = func(name, from string) error {
+		if rest, ok := strings.CutPrefix(name, "~/"); ok {
+			name = filepath.Join(home, rest)
+		} else if !filepath.IsAbs(name) {
+			name = filepath.Join(from, name)
+		}
+		rel, err := filepath.Rel(home, filepath.Clean(name))
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") || seen[rel] {
+			return nil
+		}
+		seen[rel] = true
+		b, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out = append(out, RulesFile{Path: rel, Content: b})
+		s := bufio.NewScanner(bytes.NewReader(b))
+		for s.Scan() {
+			if m := include.FindStringSubmatch(strings.TrimSpace(s.Text())); m != nil {
+				if err := visit(m[1], filepath.Dir(name)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, name := range list {
+		if err := visit(name, home); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// codexPool is this host's own Codex logins that a pool carries, each under the id every host knows it by.
+func codexPool(ps []Profile) []PooledLogin {
+	var out []PooledLogin
+	accounts := map[string]bool{}
+	for _, p := range ps {
+		if p.Harness != "codex" || p.Pushed {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(p.Root, "auth.json"))
+		if err != nil {
+			continue
+		}
+		stripped, account, email, ok := stripRefresh(b)
+		if !ok || accounts[account] {
+			continue
+		}
+		accounts[account] = true
+		id, label := p.ID, p.Label
+		if id == "default" {
+			id = slug(email)
+			label = email
+		}
+		if id == "" {
+			continue
+		}
+		out = append(out, PooledLogin{ID: id, Label: label, Auth: stripped})
+	}
+	return out
+}
+
+// stripRefresh is a ChatGPT login with its refresh token blanked, which Codex reads as logged in but can never rotate.
+func stripRefresh(b []byte) (json.RawMessage, string, string, bool) {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(b, &doc) != nil {
+		return nil, "", "", false
+	}
+	var mode string
+	json.Unmarshal(doc["auth_mode"], &mode)
+	var tokens map[string]json.RawMessage
+	if mode != "chatgpt" || json.Unmarshal(doc["tokens"], &tokens) != nil || len(tokens["access_token"]) == 0 {
+		return nil, "", "", false
+	}
+	account, _ := codexAccount(b)
+	if account == "" {
+		return nil, "", "", false
+	}
+	var idToken string
+	json.Unmarshal(tokens["id_token"], &idToken)
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if parts := strings.Split(idToken, "."); len(parts) == 3 {
+		if raw, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil {
+			json.Unmarshal(raw, &claims)
+		}
+	}
+	tokens["refresh_token"] = json.RawMessage(`""`)
+	doc["tokens"], _ = json.Marshal(tokens)
+	out, err := json.Marshal(doc)
+	return out, account, claims.Email, err == nil
+}
+
+func slug(s string) string {
+	s = strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if !validID.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+// BuildBundle is what this host's pool sends: its Codex logins and its rules files, with a digest of both.
+func BuildBundle(dir, home string) (Bundle, error) {
+	ps, err := Load(dir)
+	if err != nil {
+		return Bundle{}, err
+	}
+	rules, err := rulesFiles(home, RulesList(home))
+	if err != nil {
+		return Bundle{}, err
+	}
+	b := Bundle{Codex: codexPool(ps), Rules: rules}
+	if b.Codex == nil {
+		b.Codex = []PooledLogin{}
+	}
+	if b.Rules == nil {
+		b.Rules = []RulesFile{}
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return Bundle{}, err
+	}
+	sum := sha256.Sum256(raw)
+	b.Digest = hex.EncodeToString(sum[:])
+	return b, nil
+}
+
+func digestPath(dir string) string { return filepath.Join(dir, "pool-digest") }
+
+// PoolDigest is the digest of the last bundle this host applied, "" when it holds none.
+func PoolDigest(dir string) string {
+	b, _ := os.ReadFile(digestPath(dir))
+	return strings.TrimSpace(string(b))
+}
+
+// Apply makes this host's pushed Codex logins and rules files those of b, then records b's digest.
+func Apply(dir, home string, b Bundle) error {
+	for _, l := range b.Codex {
+		if !validID.MatchString(l.ID) || l.ID == "default" {
+			return fmt.Errorf("pooled login id %q is not a profile id", l.ID)
+		}
+	}
+	for _, f := range b.Rules {
+		if !filepath.IsLocal(f.Path) {
+			return fmt.Errorf("rules file %q is not under home", f.Path)
+		}
+	}
+	err := locked(dir, func(ps []Profile) ([]Profile, error) {
+		sent := map[string]PooledLogin{}
+		for _, l := range b.Codex {
+			sent[l.ID] = l
+		}
+		saved := []Profile{}
+		for _, q := range ps {
+			if q.ID == "default" || q.Pooled {
+				continue
+			}
+			if q.Harness == "codex" && q.Pushed {
+				if _, ok := sent[q.ID]; !ok {
+					if err := os.Remove(filepath.Join(q.Root, "auth.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+						return nil, err
+					}
+					continue
+				}
+			}
+			if l, ok := sent[q.ID]; ok && q.Harness == "codex" {
+				if !q.Pushed {
+					delete(sent, q.ID)
+				} else {
+					q.Label = l.Label
+				}
+			}
+			saved = append(saved, q)
+		}
+		for _, l := range b.Codex {
+			if _, ok := sent[l.ID]; !ok {
+				continue
+			}
+			root := filepath.Join(dir, "profiles", "codex", l.ID)
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				return nil, err
+			}
+			if err := Write(filepath.Join(root, "auth.json"), l.Auth); err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(saved, func(q Profile) bool { return q.Harness == "codex" && q.ID == l.ID }) {
+				saved = append(saved, Profile{Harness: "codex", ID: l.ID, Label: l.Label, Root: canonical(root), Explicit: true, Pushed: true})
+			}
+		}
+		return saved, nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, f := range b.Rules {
+		if err := Write(filepath.Join(home, f.Path), f.Content); err != nil {
+			return err
+		}
+		if err := os.Chmod(filepath.Join(home, f.Path), 0o644); err != nil {
+			return err
+		}
+	}
+	return Write(digestPath(dir), []byte(b.Digest+"\n"))
+}

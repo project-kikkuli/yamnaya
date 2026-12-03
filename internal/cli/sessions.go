@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/project-kikkuli/yamnaya/internal/profile"
+
 	"github.com/spf13/cobra"
 
 	"github.com/project-kikkuli/yamnaya/internal/core"
@@ -273,6 +275,21 @@ func installCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(out, "skill: %s -> %s\n", l[0], l[1])
+			}
+			if dir, err := stateDir(); err == nil {
+				ps, err := profile.Load(dir)
+				if err != nil {
+					return err
+				}
+				for _, p := range ps {
+					if p.ID == "default" {
+						continue
+					}
+					if err := provisionProfile(p); err != nil {
+						return fmt.Errorf("profile %s/%s: %w", p.Harness, p.ID, err)
+					}
+					fmt.Fprintf(out, "profile: %s/%s readied in %s\n", p.Harness, p.ID, p.Root)
+				}
 			}
 			keepDefault(out)
 			old := filepath.Join(home, ".config", "yamnaya", "tmux.conf")

@@ -146,6 +146,8 @@ type RelayReply struct {
 	Reports map[string]RelayUsage `json:"reports,omitempty"`
 	// Version names the called host's ym build.
 	Version string `json:"version,omitempty"`
+	// PoolDigest names the account pool the called host last took from the owner's host.
+	PoolDigest string `json:"pool_digest,omitempty"`
 }
 
 // RelayRef names a relay on every host it passes through.
@@ -605,7 +607,11 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 	launches, launchErr := c.Store.pendingLaunches()
 	snapshots, snapshotErr := c.itemSnapshots()
 	reports, reportErr := c.calledReports()
-	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports, Version: c.version()}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
+	pool := ""
+	if c.PoolDigest != nil {
+		pool = c.PoolDigest()
+	}
+	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports, Version: c.version(), PoolDigest: pool}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
 }
 
 // SyncRelays carries relays between this host and each host it reaches: what is due there goes out, what that host holds comes back
@@ -660,6 +666,9 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		}
 		if err := c.Store.SeeVersion(h, reply.Version, c.now()); err != nil {
 			return err
+		}
+		if c.SawPool != nil {
+			c.SawPool(h, reply.PoolDigest)
 		}
 		if err := c.keepReports(reply.Reports); err != nil {
 			return err

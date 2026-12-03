@@ -51,7 +51,7 @@ func Remove(dir, harness, id string) error {
 		}
 		saved := []Profile{}
 		for _, q := range ps {
-			if q.ID != "default" && (q.Harness != harness || q.ID != id) {
+			if q.ID != "default" && !q.Pooled && (q.Harness != harness || q.ID != id) {
 				saved = append(saved, q)
 			}
 		}

@@ -69,6 +69,7 @@ func Wire(path string) (*core.Core, error) {
 		StateDir:        filepath.Dir(path),
 		Notify:          ownerNotify(st, hostDesktop),
 		Version:         sourceVersion,
+		PoolDigest:      func() string { return profile.PoolDigest(filepath.Dir(path)) },
 		RunSelf:         runSelf,
 		Slots:           slot.Machine,
 		ThrottleDir:     slot.Dir,
