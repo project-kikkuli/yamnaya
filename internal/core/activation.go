@@ -568,6 +568,9 @@ func (c *Core) DispatchActions(b Board) error {
 			}
 			session = m.Session
 		}
+		if a.State == "sent" && a.TargetSession != session {
+			continue
+		}
 		a, err = c.refreshQuestionPayload(b, o, a, session)
 		if err != nil {
 			return err

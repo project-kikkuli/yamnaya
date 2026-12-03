@@ -231,3 +231,35 @@ func TestReceiverAcknowledgementDuringSendKeepsDeliveryEvidence(t *testing.T) {
 		t.Fatalf("receipt race lost facts: %+v", actions[0])
 	}
 }
+
+func TestConfirmedDeliveryIsNotReissuedWhenTheManagerMoves(t *testing.T) {
+	for _, target := range []string{"new-local-session", "box/new-remote-session"} {
+		t.Run(target, func(t *testing.T) {
+			w := newOrgWorld(t)
+			_, m := w.goal(t, "repair importer", "/repo/august")
+			sends := 0
+			w.core.BackgroundSend = func(Live, string) error { sends++; return nil }
+			if err := w.core.RequestDirective(m.Session, "Repair parser"); err != nil {
+				t.Fatal(err)
+			}
+			w.dispatch(t)
+			m.Session = target
+			if err := w.core.Store.SaveManager(m); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				w.dispatch(t)
+			}
+			actions, _ := w.core.Store.Activations()
+			relays, err := w.core.Store.PendingRelays()
+			if err != nil || sends != 1 || len(actions) != 1 || actions[0].Attempt != 1 || actions[0].State != "sent" {
+				t.Fatalf("moved work replayed: actions=%+v sends=%d err=%v", actions, sends, err)
+			}
+			for _, relay := range relays {
+				if relay.Kind == RelayAction {
+					t.Fatalf("confirmed action reissued remotely: %+v", relay)
+				}
+			}
+		})
+	}
+}
