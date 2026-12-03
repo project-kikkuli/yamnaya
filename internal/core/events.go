@@ -358,6 +358,8 @@ func (s *Store) MarkSeen(goal string, at time.Time) error {
 // Feed is a goal's news for the owner: how much is unread, and its newest events.
 type Feed struct {
 	Unread int
+	// ObservedAt is the latest durable activity event, including one older than Recent.
+	ObservedAt time.Time
 	// Latest is the newest event that counts as news, if any.
 	Latest *GoalEvent
 	// Recent are the goal's newest events, newest first.
@@ -413,6 +415,31 @@ func (s *Store) feeds() (map[string]Feed, error) {
 		f := out[e.Goal]
 		f.Progress = &e
 		out[e.Goal] = f
+	}
+
+	movementArgs := make([]any, len(movementKinds))
+	for i, kind := range movementKinds {
+		movementArgs[i] = kind
+	}
+	movements, err := s.db.Query(`SELECT goal, max(created) FROM ym_goal_events WHERE kind IN (?`+strings.Repeat(", ?", len(movementKinds)-1)+`) GROUP BY goal`, movementArgs...)
+	if err != nil {
+		return nil, err
+	}
+	for movements.Next() {
+		var goal string
+		var at sql.NullString
+		if err := movements.Scan(&goal, &at); err != nil {
+			movements.Close()
+			return nil, err
+		}
+		f := out[goal]
+		f.ObservedAt = parseTime(at)
+		out[goal] = f
+	}
+	err = movements.Err()
+	movements.Close()
+	if err != nil {
+		return nil, err
 	}
 	owned, touched, err := s.goalPRSets()
 	if err != nil {

@@ -222,6 +222,7 @@ func OpenStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
 	if err := addColumns(db,
+		`ym_goals last_observed_at TEXT`,
 		`ym_goals version INTEGER NOT NULL DEFAULT 0`,
 		`ym_goals work_revision INTEGER NOT NULL DEFAULT 0`,
 		`ym_goals active_verification INTEGER NOT NULL DEFAULT 0`,

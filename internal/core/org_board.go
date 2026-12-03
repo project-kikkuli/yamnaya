@@ -200,6 +200,10 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 		if s, ok := b.Session(sessionOn(m.Host, m.Session)); ok {
 			n.Live = &s
 		}
+		if n.Goal != nil {
+			n.Goal.LastMovedAt = n.observedAt(b.At)
+			o.Goals[n.Goal.ID] = *n.Goal
+		}
 		n.Workers = n.workers(b.At, c.Woke)
 		for _, child := range reports[m.ID] {
 			if !seen[child.ID] {
@@ -219,6 +223,33 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 	return nil
 }
 
+// observedAt is the latest available activity evidence, without the legacy synthetic movement clock.
+func (n Node) observedAt(now time.Time) time.Time {
+	at := n.Goal.CreatedAt
+	see := func(t time.Time) {
+		if t.After(at) && !t.After(now) {
+			at = t
+		}
+	}
+	see(n.Goal.ObservedAt)
+	see(n.Feed.ObservedAt)
+	for _, e := range n.Feed.Recent {
+		for _, kind := range movementKinds {
+			if e.Kind == kind {
+				see(e.Created)
+				break
+			}
+		}
+	}
+	if n.Live != nil {
+		see(n.Live.lastActive())
+	}
+	for _, s := range n.Agents {
+		see(s.lastActive())
+	}
+	return at
+}
+
 func (c *Core) standing(b Board, n Node) string {
 	own := StandMoving
 	m := n.Manager
@@ -226,6 +257,9 @@ func (c *Core) standing(b Board, n Node) string {
 	switch {
 	case remote:
 		own = st
+		if own == "down" {
+			own = StandDown
+		}
 	case n.Goal != nil && n.Goal.State == GoalDone:
 		own = StandDone
 	case n.Goal != nil && n.Goal.State == GoalKilled:

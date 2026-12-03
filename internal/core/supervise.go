@@ -176,6 +176,12 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 // watchQuiet records observed movement without turning elapsed silence into an action.
 func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error {
 	moved := c.lastMoved(act, m)
+	if g.CreatedAt.After(moved) {
+		moved = g.CreatedAt
+	}
+	if g.ObservedAt.After(moved) {
+		moved = g.ObservedAt
+	}
 	last, err := c.Store.lastMovement(g.ID)
 	if err != nil {
 		return err
@@ -183,7 +189,7 @@ func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error
 	if last.After(moved) {
 		moved = last
 	}
-	if moved.After(g.LastMovedAt) || (g.State == GoalStuck && strings.HasPrefix(g.Evidence, quietEvidence)) || m.Nudges > 0 {
+	if !moved.Equal(g.LastMovedAt) || !moved.Equal(g.ObservedAt) || (g.State == GoalStuck && strings.HasPrefix(g.Evidence, quietEvidence)) || m.Nudges > 0 {
 		return c.noteMoved(m, g, moved)
 	}
 	return nil
@@ -191,9 +197,7 @@ func (c *Core) watchQuiet(b Board, o Org, act activity, m Manager, g Goal) error
 
 // noteMoved records that the goal moved at moved: it is quiet no longer and its manager's nudges start over.
 func (c *Core) noteMoved(m Manager, g Goal, moved time.Time) error {
-	if moved.After(g.LastMovedAt) {
-		g.LastMovedAt = moved
-	}
+	g.LastMovedAt, g.ObservedAt = moved, moved
 	if g.State == GoalStuck && strings.HasPrefix(g.Evidence, quietEvidence) {
 		g.State, g.Evidence = GoalActive, ""
 	}

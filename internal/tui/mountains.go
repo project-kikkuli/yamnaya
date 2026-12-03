@@ -160,7 +160,7 @@ func weather(standing string) scene.Weather {
 	case core.StandQuiet, core.StandAdrift:
 		return scene.Clouds
 	case core.StandDown:
-		return scene.Eruption
+		return scene.Clouds
 	case core.StandStuck:
 		return scene.Storm
 	}

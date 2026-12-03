@@ -47,8 +47,10 @@ type Goal struct {
 	BriefPath   string
 	ArtifactURL string
 	LastMovedAt time.Time
-	CreatedAt   time.Time
-	DoneAt      time.Time
+	// ObservedAt retains only activity evidenced by transcripts or durable events.
+	ObservedAt time.Time
+	CreatedAt  time.Time
+	DoneAt     time.Time
 	// AckedAt is when the owner cleared the goal: a stuck one from the queue, a done one from the goal tree.
 	AckedAt time.Time
 	// Host is the host the goal runs on when that is not this one.
@@ -111,6 +113,7 @@ CREATE TABLE IF NOT EXISTS ym_goals (
 	brief_path TEXT NOT NULL DEFAULT '',
 	artifact_url TEXT NOT NULL DEFAULT '',
 	last_moved_at TEXT,
+	last_observed_at TEXT,
 	created_at TEXT NOT NULL,
 	done_at TEXT,
 	acked_at TEXT
@@ -248,11 +251,11 @@ func (s *Store) AddGoal(g Goal) (Goal, error) {
 		return g, err
 	}
 	var num int64
-	if err = tx.QueryRow(`INSERT INTO ym_goals (name, name_source, ask, repo, state, brief_path, last_moved_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING num`,
-		g.Name, g.NameSource, g.Ask, g.Repo, g.State, g.BriefPath, stamp(g.CreatedAt), stamp(g.CreatedAt)).Scan(&num); err != nil {
+	if err = tx.QueryRow(`INSERT INTO ym_goals (name, name_source, ask, repo, state, brief_path, last_moved_at, created_at, last_observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING num`,
+		g.Name, g.NameSource, g.Ask, g.Repo, g.State, g.BriefPath, stamp(g.CreatedAt), stamp(g.CreatedAt), stamp(g.CreatedAt)).Scan(&num); err != nil {
 		return g, err
 	}
-	g.ID, g.LastMovedAt = goalID(num), g.CreatedAt
+	g.ID, g.LastMovedAt, g.ObservedAt = goalID(num), g.CreatedAt, g.CreatedAt
 	return g, tx.Commit()
 }
 
@@ -279,8 +282,8 @@ func (s *Store) SaveGoal(g Goal) error {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE ym_goals SET version=version+1, ask=?, repo=?, manager_id=?, state=?, evidence=?, summary=?, brief_path=?, artifact_url=?, last_moved_at=?, done_at=?, acked_at=? WHERE num=? AND version=?`,
-		g.Ask, g.Repo, g.ManagerID, g.State, g.Evidence, g.Summary, g.BriefPath, g.ArtifactURL, stamp(g.LastMovedAt), stamp(g.DoneAt), stamp(g.AckedAt), num, g.Version)
+	res, err := tx.Exec(`UPDATE ym_goals SET version=version+1, ask=?, repo=?, manager_id=?, state=?, evidence=?, summary=?, brief_path=?, artifact_url=?, last_moved_at=?, last_observed_at=?, done_at=?, acked_at=? WHERE num=? AND version=?`,
+		g.Ask, g.Repo, g.ManagerID, g.State, g.Evidence, g.Summary, g.BriefPath, g.ArtifactURL, stamp(g.LastMovedAt), stamp(g.ObservedAt), stamp(g.DoneAt), stamp(g.AckedAt), num, g.Version)
 	if err = changed(res, err); err != nil {
 		return err
 	}
@@ -298,14 +301,15 @@ func (s *Store) SaveGoal(g Goal) error {
 	return tx.Commit()
 }
 
-const goalCols = `num, name, name_source, ask, repo, manager_id, state, evidence, summary, brief_path, artifact_url, last_moved_at, created_at, done_at, acked_at, version, work_revision, active_verification`
+const goalCols = `num, name, name_source, ask, repo, manager_id, state, evidence, summary, brief_path, artifact_url, last_moved_at, created_at, done_at, acked_at, version, work_revision, active_verification, last_observed_at`
 
 func scanGoal(row interface{ Scan(...any) error }) (Goal, error) {
 	var g Goal
 	var num int64
-	var moved, created, done, acked sql.NullString
-	err := row.Scan(&num, &g.Name, &g.NameSource, &g.Ask, &g.Repo, &g.ManagerID, &g.State, &g.Evidence, &g.Summary, &g.BriefPath, &g.ArtifactURL, &moved, &created, &done, &acked, &g.Version, &g.WorkRevision, &g.ActiveVerification)
+	var moved, created, done, acked, observed sql.NullString
+	err := row.Scan(&num, &g.Name, &g.NameSource, &g.Ask, &g.Repo, &g.ManagerID, &g.State, &g.Evidence, &g.Summary, &g.BriefPath, &g.ArtifactURL, &moved, &created, &done, &acked, &g.Version, &g.WorkRevision, &g.ActiveVerification, &observed)
 	g.ID = goalID(num)
+	g.ObservedAt = parseTime(observed)
 	g.LastMovedAt, g.CreatedAt, g.DoneAt, g.AckedAt = parseTime(moved), parseTime(created), parseTime(done), parseTime(acked)
 	return g, err
 }

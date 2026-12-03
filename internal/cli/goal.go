@@ -153,18 +153,19 @@ func (e *env) repoArg(repo string) (string, error) {
 }
 
 type goalRow struct {
-	ID       string `json:"id"`
-	Role     string `json:"role"`
-	Name     string `json:"name"`
-	Parent   string `json:"parent,omitempty"`
-	Goal     string `json:"goal,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Ask      string `json:"ask,omitempty"`
-	State    string `json:"state"`
-	Session  string `json:"session"`
-	Brief    string `json:"brief"`
-	Artifact string `json:"artifact,omitempty"`
-	Agents   int    `json:"agents"`
+	LastActivityAt time.Time `json:"last_activity_at,omitzero"`
+	ID             string    `json:"id"`
+	Role           string    `json:"role"`
+	Name           string    `json:"name"`
+	Parent         string    `json:"parent,omitempty"`
+	Goal           string    `json:"goal,omitempty"`
+	Title          string    `json:"title,omitempty"`
+	Ask            string    `json:"ask,omitempty"`
+	State          string    `json:"state"`
+	Session        string    `json:"session"`
+	Brief          string    `json:"brief"`
+	Artifact       string    `json:"artifact,omitempty"`
+	Agents         int       `json:"agents"`
 	// Finished counts the subagents that ended.
 	Finished int         `json:"finished"`
 	Workers  []workerRow `json:"workers,omitempty"`
@@ -242,6 +243,7 @@ func treeRows(b core.Board, under string) []goalRow {
 		if n.Goal != nil {
 			r.Goal, r.Ask, r.Brief, r.Artifact = n.Goal.ID, n.Goal.Ask, n.Goal.BriefPath, n.Goal.ArtifactURL
 			r.Name = n.Goal.Shown()
+			r.LastActivityAt = n.Goal.LastMovedAt
 		}
 		out = append(out, r)
 		for _, c := range n.Children {
@@ -381,6 +383,9 @@ func printGoalRow(w io.Writer, r goalRow) {
 	}
 	if r.Revision > 0 && !r.Adopted {
 		status = append(status, fmt.Sprintf("steer r%d not adopted", r.Revision))
+	}
+	if !r.LastActivityAt.IsZero() {
+		status = append(status, "last activity "+r.LastActivityAt.Local().Format("Jan 2 15:04:05"))
 	}
 	count := fmt.Sprintf("%d agents", r.Agents)
 	if r.Agents == 1 {
