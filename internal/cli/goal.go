@@ -875,18 +875,19 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 		Short: "Start a chief that oversees managers and other chiefs, reads their briefs and steers them",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: hosts(func(e *env, cmd *cobra.Command, args []string) error {
+			var err error
 			if host == "" {
-				var err error
 				host, err = e.core.Store.LaunchTarget()
 				if err != nil {
 					return err
 				}
 			}
 			if host != "" && host != e.core.SelfName() {
-				to, err := e.core.Store.RouteHost(host)
-				if err != nil {
+				if host, err = e.core.Store.RouteHost(host); err != nil {
 					return err
 				}
+			}
+			if to := host; to != "" && to != e.core.SelfName() {
 				var children []string
 				if over != "" {
 					children = strings.Split(over, ",")
