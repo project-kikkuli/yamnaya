@@ -1042,6 +1042,9 @@ func (l launcher) restart(rec launch.Record, argv func(*launch.Record) ([]string
 	if now, ok := l.records.Find(rec.Key); ok {
 		rec = now
 	}
+	if err := elsewhere(rec); err != nil {
+		return nil, "", err
+	}
 	if err := recordProfile(rec).DefaultConstraint(); err != nil {
 		return nil, "", err
 	}
@@ -1374,6 +1377,14 @@ func (l launcher) ReviveGoal(ref string) (string, error) {
 	var errs []error
 	for _, rec := range all {
 		if rec.Goal != m.ID || !rec.IsLanded() {
+			continue
+		}
+		if rec.Moved != "" {
+			if _, err := l.core.RunRemote(rec.Moved, "revive", rec.Key); err != nil {
+				errs = append(errs, err)
+			} else {
+				n++
+			}
 			continue
 		}
 		if _, err := l.revive(rec); err != nil {

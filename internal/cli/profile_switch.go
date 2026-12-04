@@ -124,6 +124,11 @@ func (l launcher) switchProfile(ref, id, reason string) (core.SwitchOutcome, err
 		}
 	}
 	rec, recorded := l.records.Find(ref)
+	if recorded {
+		if err := elsewhere(rec); err != nil {
+			return none, err
+		}
+	}
 	var live core.Live
 	if l.core != nil {
 		lookup := ref

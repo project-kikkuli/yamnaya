@@ -41,7 +41,7 @@ func machineLaunchAdmission(stateDir string) func(core.NewLaunch) error {
 		host.Busy = reading.Busy
 		host.SwapIns = reading.SwapIns
 		reading.Host = host
-		if reason := launchMachineReason(reading, throttle.On()); reason != "" {
+		if reason := launchMachineReason(reading, throttle.Blanket); reason != "" {
 			return &core.LaunchDeferred{Reason: reason}
 		}
 		path := n.Repo

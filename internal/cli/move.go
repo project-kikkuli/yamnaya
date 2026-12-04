@@ -84,6 +84,9 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 	if err := l.records.Save(rec); err != nil {
 		return "", err
 	}
+	if err := l.dropPending(rec, "the session moved to "+host); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("moved %s to %s: %s", rec.Key, host, out), nil
 }
 
@@ -440,6 +443,9 @@ func (l launcher) arrive(dir string) (string, error) {
 	if err := l.records.Save(rec); err != nil {
 		return "", err
 	}
+	if err := l.dropPending(rec, "the session arrived from another host"); err != nil {
+		return "", err
+	}
 	msg, err := l.revive(rec)
 	if errors.Is(err, core.ErrLaunchDeferred) {
 		rec.Landed, rec.Revive = time.Time{}, true
@@ -668,4 +674,26 @@ func arriveCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&status, "status", "", "say whether the move with this token arrived, given its key, and bar it from arriving later if not")
 	return cmd
+}
+
+// elsewhere is why ym resumes rec on no host but the one ym move sent it to.
+func elsewhere(rec launch.Record) error {
+	if rec.Moved == "" {
+		return nil
+	}
+	return fmt.Errorf("%s lives on %s since ym moved it there; resume it there: ym remote %s revive %s", rec.Key, rec.Moved, rec.Moved, rec.Key)
+}
+
+// dropPending ends the switch and failover this host held for rec, which would otherwise resume it here.
+func (l launcher) dropPending(rec launch.Record, why string) error {
+	dir := filepath.Dir(l.records.Dir)
+	if err := os.Remove(migrationPath(dir, rec.Harness, rec.Session)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	a, err := loadFailover(dir, rec.Harness, rec.Session)
+	if err != nil || a.State.Session == "" || a.State.Status == "closed" && !a.Returning {
+		return err
+	}
+	a.State.Status, a.State.Reason, a.Returning = "closed", why, false
+	return saveFailover(dir, rec.Harness, a)
 }

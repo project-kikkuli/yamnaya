@@ -944,3 +944,41 @@ func TestARemoteDormantRowKeepsItsPendingSwitch(t *testing.T) {
 		t.Fatalf("remote dormant row lost its pending switch: %+v", r.Dormant)
 	}
 }
+
+func TestAMovedSessionIsNeverResumedHereByItsPendingSwitch(t *testing.T) {
+	isolate(t, func(t *testing.T) {
+		for _, path := range []string{"switch", "revive", "serve"} {
+			t.Run(path, func(t *testing.T) {
+				w := newQueueWorld(t, "claude", "")
+				*w.alive = false
+				rec := w.rec
+				rec.Moved, rec.Landed = "other-host", time.Now()
+				if err := w.l.records.Save(rec); err != nil {
+					t.Fatal(err)
+				}
+				m := migration{Version: 1, Reason: exhaustedReason, Source: rec, Destination: w.work, State: "recorded", Since: time.Now().Add(-time.Hour)}
+				if err := saveMigration(w.state, m); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				switch path {
+				case "switch":
+					_, err = w.l.QueueProfileSwitch(rec.Key, "claude-work", exhaustedReason)
+				case "revive":
+					_, err = w.l.revive(rec)
+				case "serve":
+					w.serve(t)
+					if w.migration(t).Version != 0 {
+						t.Fatal("the moved session kept its pending switch here")
+					}
+				}
+				if path != "serve" && (err == nil || !strings.Contains(err.Error(), "other-host")) {
+					t.Fatalf("%s of a moved session = %v; want it pointed at other-host", path, err)
+				}
+				if _, statErr := os.Stat(w.ran); !os.IsNotExist(statErr) {
+					t.Fatalf("%s resumed here a session that lives on other-host", path)
+				}
+			})
+		}
+	})
+}

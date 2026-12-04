@@ -277,6 +277,12 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 			}
 			continue
 		}
+		if rec, ok := l.records.Find(m.Source.Key); ok && rec.Moved != "" {
+			if err = l.dropPending(rec, "the session moved to "+rec.Moved); err != nil {
+				return err
+			}
+			continue
+		}
 		if m.State == "running" {
 			if !m.NoteRead {
 				if err = l.settleNote(m); err != nil {
@@ -321,7 +327,10 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 			continue
 		}
 		rec, recorded := l.records.Find(m.Source.Key)
-		_, live := b.Session(m.Source.Session)
+		s, live := b.Session(m.Source.Session)
+		if live && s.Remote != "" {
+			continue
+		}
 		landed := recorded && rec.IsLanded()
 		killed := recorded && m.ownerKilled(rec)
 		early := m.State == "queued" || m.State == "prepared"

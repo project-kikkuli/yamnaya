@@ -93,3 +93,31 @@ func TestLaunchDeferralReportsTheSamplersSwapInRate(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyTheBlanketThrottleHoldsLaunches(t *testing.T) {
+	for _, th := range []pressure.Throttle{
+		{Paused: []pressure.Paused{{Session: "other"}}},
+		{Blanket: true},
+	} {
+		t.Run(fmt.Sprintf("blanket %v", th.Blanket), func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			pool, err := slot.Machine()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := th.Save(pool.Dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := (pressure.State{}).Save(pool.Dir); err != nil {
+				t.Fatal(err)
+			}
+			read := machineMemory
+			t.Cleanup(func() { machineMemory = read })
+			machineMemory = func(*pressure.Meter) (pressure.Host, error) { return pressure.Host{Level: 1}, nil }
+			err = machineLaunchAdmission(t.TempDir())(core.NewLaunch{})
+			if held := err != nil && strings.Contains(err.Error(), "throttle"); held != th.Blanket {
+				t.Fatalf("admission %v with throttle %+v", err, th)
+			}
+		})
+	}
+}
