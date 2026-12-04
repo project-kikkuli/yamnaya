@@ -15,7 +15,7 @@ const restartedEnv = "YM_CHILDREN"
 
 // AdoptChildren reaps, in a restarted ym, every child the previous image left running or already exited, before this image starts any.
 func AdoptChildren() {
-	if os.Getenv(restartedEnv) == "" {
+	if _, restarted := os.LookupEnv(restartedEnv); !restarted {
 		return
 	}
 	os.Unsetenv(restartedEnv)
