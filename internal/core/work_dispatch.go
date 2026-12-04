@@ -181,7 +181,7 @@ func (c *Core) launchAtOrigin(tx *sql.Tx, w RemoteAssignment) error {
 	}
 	n := *w.Launch
 	n.Assignment, n.Source, n.Session, n.Parent = w.Assignment.ID, w.Assignment.ID, w.Worker, c.localKey(w.Parent)
-	n.Prompt += fmt.Sprintf("\n\nThis work is assignment %s generation %d. Submit its terminal report with ym goal report %s --summary \"<result and evidence>\" for manager acceptance.", w.Assignment.ID, w.Assignment.Generation, w.Assignment.ID)
+	n.Prompt += assignmentNote(w.Assignment.ID, w.Assignment.Generation)
 	_, err := l.StartBound(n, func(id, worker, parent string) error {
 		if id != w.Assignment.ID {
 			return errors.New("local launch changed assignment identity")

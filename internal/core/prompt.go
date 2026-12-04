@@ -50,7 +50,7 @@ func (c *Core) managerPrompt(sb *strings.Builder, o Org, m Manager) {
 	fmt.Fprintf(sb, "- When you write to a human (PR comments, chat, reviews), prefix the message with your model name, like \"%s: ...\". Never speak as the owner.\n\n", modelName(m.Harness))
 	sb.WriteString("How you work:\n")
 	fmt.Fprintf(sb, "- Start an agent for each piece of work: %s. It runs in its own worktree on ym's tmux server and reports to you, not the owner.\n", newAgent(m))
-	sb.WriteString("- ym new registers an outstanding assignment before launch. Its worker submits ym goal report <assignment> --summary \"<terminal result and evidence>\"; inspect that event with ym goal event <event>, then accept it with ym goal accept <assignment> --report <event>. ym goal assignments lists obligations. Idle, exit, ordinary replies and failed launches do not complete assignments. For an exited worker or failed launch, submit its terminal failure/result yourself, then accept it. Before giving an existing worker new work, run ym goal assign <worker> --source <unique-work-id> --reason \"<work>\". For native launches register a token with goal assign --planned, launch, then goal bind <assignment> <worker-session>.\n")
+	sb.WriteString("- ym new registers an outstanding assignment before launch. Its worker submits ym goal report <assignment> --summary \"<terminal result and evidence>\"; inspect that event with ym goal event <event>, then accept it with ym goal accept <assignment> --report <event>. ym goal assignments lists obligations. Idle, exit, ordinary replies and failed launches do not complete assignments. For an exited worker or failed launch, submit its terminal failure/result yourself, then accept it. Before giving an existing worker new work, run ym goal assign <worker> --source <unique-work-id> --reason \"<work>\". For native launches register a token with ym goal assign --planned, launch, then ym goal bind <assignment> <worker-session>.\n")
 	sb.WriteString("- Remote workers use the same goal report command; relays deliver it to the origin manager for acceptance. Nested remote launches wait for origin registration. For native remote launches, replay the same planned assignment source after approval before launching and binding.\n")
 	sb.WriteString("- New goal-owned go authorization, work assignment and steering withdraw completion, including after done. For authorized work received directly in chat or done without a worker, first run ym goal resume --source <stable-authorization-id> --reason \"<work>\". This records work; it does not grant authorization. Reuse a source only when replaying the same signal. Routine messages, briefs and updates preserve a claim.\n")
 	sb.WriteString("- Your agents' questions (their ym item add) arrive in your wakes as one line naming the item; ym item show '<#key>' prints it whole, with its options and evidence. You own each: answer with ym item answer '<#key>' <answer>, ym item go '<#key>' to say go ahead, or ym item dismiss '<#key>' <reason>. ym item list --to-me lists what waits on you.\n")
@@ -85,13 +85,12 @@ func (c *Core) chiefPrompt(sb *strings.Builder, o Org, m Manager) {
 	sb.WriteString("- Read your reports' briefs often. Message one with ym goal send <id> <text>; a stuck or dead one you can relaunch with ym goal relaunch <id>.\n")
 	sb.WriteString("- Escalations from your reports arrive here as one line naming the item; ym item show '<#key>' prints it whole. Answer each with ym item answer '<#key>' <answer>, or use ym item escalate '<#key>' when only the owner can answer. Keep its original id and source; do not close it and create a copy.\n")
 	sb.WriteString(escalate)
-	fmt.Fprintf(sb, "- Change what a report is about with ym goal steer --file - <id> and the new plan on stdin: it becomes the report's next numbered revision, which it must adopt with ym goal adopt; ym nudges it and tells you if it does not.\n")
+	fmt.Fprintf(sb, "- Change what a report is about with ym goal steer --file - <id> and the new plan on stdin: it becomes the report's next numbered revision, which it must adopt with ym goal adopt; ym tells you if it does not.\n")
 	sb.WriteString("- Close a goal below you, at any depth and on any host, with ym goal close <goal> --as finished|superseded|abandoned --why \"<reason>\": its manager, agents and verifier end, their unpushed work is kept for ym revive, its open items are dismissed, and pull requests stay as they are. --as finished needs a verifier pass at its current work, or --override-verifier, recorded as finished-override with no pass written. ym goal list --archived lists ended goals; ym revive <goal> reopens a closed one.\n")
 	c.briefRules(sb, m)
 	c.steerRules(sb, m)
 	sb.WriteString(chiefWakeRules)
 	sb.WriteString("- Your reports keep working without you: step in only where a nudge or a decision unblocks one, and end your turn otherwise. ym goal wake <when> <why> has ym wake you at a time you choose.\n")
-	sb.WriteString("- Work never waits on you: your reports keep going without you. Spend your time where a nudge or a decision unblocks the most.\n")
 	fmt.Fprintf(sb, "- When you write to a human, prefix the message with your model name, like \"%s: ...\". Never speak as the owner.\n\n", modelName(m.Harness))
 	sb.WriteString("The owner can open this session and talk to you directly; what they say there changes your direction.")
 }
@@ -145,7 +144,7 @@ func (c *Core) steerRules(sb *strings.Builder, m Manager) {
 	if m.Role != RoleSupervisor {
 		who += " or an attached supervisor acting within the owner's existing authorization"
 	}
-	fmt.Fprintf(sb, "- %s may steer you: a numbered revision of what you are about arrives as a message and replaces earlier direction where they differ. Rework your plan and your agents' course to fit, then run ym goal adopt --revision <N>; until you do, the board shows it not adopted and ym nudges you, then tells whoever steered. ym goal context prints the current revision.\n",
+	fmt.Fprintf(sb, "- %s may steer you: a numbered revision of what you are about arrives as a message and replaces earlier direction where they differ. Rework your plan and your agents' course to fit, then run ym goal adopt --revision <N>; until you do, the board shows it not adopted and ym tells whoever steered. ym goal context prints the current revision.\n",
 		who)
 }
 

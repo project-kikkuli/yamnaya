@@ -130,9 +130,8 @@ func envModel(harnessName string) string {
 }
 
 // slotNote ends every prompt ym starts an agent on, so heavy work across all agents shares the machine's slots.
-const slotNote = "\n\nThis machine is shared by many agents. Run every heavy command (test suites, builds, linters over a whole repo, long jobs) as " +
-	"`ym slot -- <command> [args...]`: it waits for one of the machine's shared slots and runs the command niced. Quick commands need no slot. " +
-	"`ym slot --status` shows who holds and waits for the slots."
+const slotNote = "\n\nRun every build, test run (even one package or one test), install, linter and long job as `ym slot -- <command> [args...]`: " +
+	"it waits for one of the machine's shared slots and runs the command niced. `ym slot --status` shows who holds and waits for them."
 
 // resumeArgv continues rec's conversation, with prompt as its next message unless it is empty.
 func resumeArgv(rec launch.Record, prompt string) ([]string, error) {

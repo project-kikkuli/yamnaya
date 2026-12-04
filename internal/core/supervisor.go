@@ -342,7 +342,7 @@ func (c *Core) supervisorPrompt(sb *strings.Builder, o Org, m Manager) {
 	c.briefRules(sb, m)
 	c.steerRules(sb, m)
 	sb.WriteString(wakeRules)
-	sb.WriteString("Concrete evidence changes create durable actions; inspect, report or steer, then complete the action. Do not poll or schedule recurring checks for unchanged evidence. The owner may talk to you directly. Record their corrections using ym supervisor remember <your-id> --text <correction> --source <conversation-reference>. Your record remains attributed to you; it is not a grant of new authority.\n")
+	sb.WriteString("Concrete evidence changes create durable actions; inspect, report or steer, then complete the action. The owner may talk to you directly. Record their corrections using ym supervisor remember <your-id> --text <correction> --source <conversation-reference>. Your record remains attributed to you; it is not a grant of new authority.\n")
 }
 
 func (c *Core) supervisorBoard() (Board, error) {

@@ -341,7 +341,7 @@ func (c *Core) StartNew(n NewLaunch) (string, error) {
 		return suffix, errors.New("ym's launcher is unavailable; registered assignment remains outstanding")
 	}
 	if assignment.ID != "" {
-		n.Prompt += fmt.Sprintf("\n\nThis work is assignment %s generation %d. Before ending, submit a terminal report with ym goal report %s --summary \"<result with evidence or failure>\". Idle or exit does not complete the assignment; its manager must accept the report.", assignment.ID, assignment.Generation, assignment.ID)
+		n.Prompt += assignmentNote(assignment.ID, assignment.Generation)
 	}
 	st, err := c.queueLaunch(n)
 	if err != nil {

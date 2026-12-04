@@ -167,6 +167,11 @@ func (c *Core) ReportAssignment(session, id, summary string) (int64, error) {
 	return seq, tx.Commit()
 }
 
+// assignmentNote ends a worker's launch prompt: it does the work itself and reports it to settle the assignment.
+func assignmentNote(id string, generation int) string {
+	return fmt.Sprintf("\n\nThis work is assignment %s generation %d. Do it in this session yourself, not through a background subagent. Before ending, submit ym goal report %s --summary \"<result with evidence or failure>\"; idle or exit does not complete the assignment.", id, generation, id)
+}
+
 func assignmentReportIn(tx *sql.Tx, a Assignment, summary string, at time.Time) (int64, error) {
 	if a.Report != 0 {
 		return a.Report, nil
