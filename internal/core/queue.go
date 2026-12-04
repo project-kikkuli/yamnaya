@@ -837,7 +837,11 @@ func (n Need) DoLine() string {
 	case n.HeldPR != nil && n.Held != "":
 		return fmt.Sprintf("%s#%d %s", prRepoName(*n.HeldPR), n.HeldPR.Number, n.Held)
 	case n.HeldPR != nil && n.HeldPR.Status != nil:
-		return prLabel(*n.HeldPR, n.HeldPR.Status.Title)
+		title := n.HeldPR.Status.Title
+		if n.Conflicting() {
+			title = "conflicts with base · " + title
+		}
+		return prLabel(*n.HeldPR, title)
 	case n.Item != nil:
 		if n.Item.DoLine != "" {
 			return n.Item.DoLine
@@ -878,6 +882,23 @@ func (n Need) DoLine() string {
 
 // Why is what opening the row adds: the question and rec behind an item's do-line, the facts of a pull request, a goal's ask.
 func (n Need) Why() []string {
+	out := n.why()
+	if n.PullRequest() != nil && n.PROwner != nil {
+		if n.PROwner.Session != "" {
+			out = append(out, "agent: "+n.PROwner.Name+" "+sessionOn(n.PROwner.Host, n.PROwner.Session))
+		}
+		if n.PROwner.Manager != "" {
+			name := n.PROwner.ManagerName
+			if name == "" {
+				name = n.PROwner.Manager
+			}
+			out = append(out, "goal manager: "+name)
+		}
+	}
+	return out
+}
+
+func (n Need) why() []string {
 	if n.Linear != nil {
 		return n.Linear.Details()
 	}
@@ -905,18 +926,6 @@ func (n Need) Why() []string {
 			line += fmt.Sprintf(" · +%d/-%d", st.Merge.Additions, st.Merge.Deletions)
 		}
 		out := []string{line, n.PR.URL}
-		if n.PROwner != nil {
-			if n.PROwner.Session != "" {
-				out = append(out, "agent: "+n.PROwner.Name+" "+sessionOn(n.PROwner.Host, n.PROwner.Session))
-			}
-			if n.PROwner.Manager != "" {
-				name := n.PROwner.ManagerName
-				if name == "" {
-					name = n.PROwner.Manager
-				}
-				out = append(out, "goal manager: "+name)
-			}
-		}
 		for _, a := range n.MergeAsks {
 			out = append(out, "merging closes "+a.Ref()+": "+oneLine(a.Question))
 		}

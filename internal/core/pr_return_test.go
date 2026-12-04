@@ -177,3 +177,29 @@ func TestReturningAPRStartsAManagerWithoutASessionOnlyOnce(t *testing.T) {
 		t.Fatalf("feedback %+v", w.launches.sent)
 	}
 }
+
+func TestConflictingReviewAndMergeAskRowsShowTheirReturnTarget(t *testing.T) {
+	st := PRStatus{State: "OPEN", Title: "fix", Merge: PRMergeFacts{Mergeable: "CONFLICTING"}}
+	pr := PR{URL: askedPR, Repo: "acme/repo", Number: 5, Status: &st}
+	owner := PROwner{Session: "creator", Host: "worker", Manager: "mgr1", ManagerName: "vaccinations-shadow", Name: "Writer"}
+	for _, tc := range []struct {
+		name string
+		need Need
+	}{
+		{"merge row", Need{PR: &pr}},
+		{"review row", Need{Review: &ReviewRequest{URL: askedPR, Title: "fix"}, HeldPR: &pr}},
+		{"merge ask", Need{Item: &Item{Question: "merge fix"}, HeldPR: &pr, Held: "conflict"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := tc.need
+			n.PROwner = &owner
+			if n.Verb() != "fix" || !strings.Contains(n.DoLine(), "conflict") || n.Check() != CheckNone {
+				t.Fatalf("repair row: %s %s %v", n.Verb(), n.DoLine(), n.Check())
+			}
+			why := strings.Join(n.Why(), "\n")
+			if !strings.Contains(why, "worker/creator") || !strings.Contains(why, "vaccinations-shadow") {
+				t.Fatalf("target missing: %s", why)
+			}
+		})
+	}
+}
