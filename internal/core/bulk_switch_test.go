@@ -98,8 +98,8 @@ func TestSwitchPlanPicksEachHostsLoginOfTheTarget(t *testing.T) {
 		target SwitchTarget
 		want   map[string]string
 	}{
-		{"named login", SwitchTarget{Profile: "claude-adaptive"},
-			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "skip", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
+		{"named login, which takes a codex session to claude", SwitchTarget{Profile: "claude-adaptive"},
+			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "skip", "box-pers": "claude/claude-adaptive", "box-codex": "claude/claude-adaptive", "bare-pers": "skip"}},
 		{"most quota left takes the unmeasured account and skips exhausted and own ones", SwitchTarget{},
 			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "claude/default", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
 		{"a login only the other harness has", SwitchTarget{Profile: "codex/default"},
@@ -151,7 +151,8 @@ func TestRunSwitchesReportsEachSessionAndOnlyMovesPlannedOnes(t *testing.T) {
 	plan = append(plan, PlannedSwitch{Session: b.Sessions[4], Harness: "claude", Profile: "x"})
 	lines, failed := RunSwitches(f, plan, "why")
 	slices.Sort(f.got)
-	want := []string{"bare.example/claude:default@bare-pers claude/x", "box.example/claude:rajat-gmail@box-pers claude/claude-adaptive", "claude:default@lead claude/claude-adaptive"}
+	want := []string{"bare.example/claude:default@bare-pers claude/x", "box.example/claude:rajat-gmail@box-pers claude/claude-adaptive",
+		"box.example/codex:default@box-codex claude/claude-adaptive", "claude:default@lead claude/claude-adaptive"}
 	if !slices.Equal(f.got, want) {
 		t.Fatalf("switched %v", f.got)
 	}
