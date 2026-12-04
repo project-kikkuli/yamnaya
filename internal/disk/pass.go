@@ -76,8 +76,8 @@ type Env struct {
 	Find func(name string) string
 	// Exec runs a tool in dir, killing it after limit.
 	Exec func(ctx context.Context, dir string, limit time.Duration, argv ...string) (string, error)
-	// Holders are the paths live processes hold: their working directories, open files and arguments.
-	Holders func() ([]string, error)
+	// Holders are the paths live processes and tmux panes hold, each with what holds it.
+	Holders func() (Holds, error)
 	// Running reports whether a process runs a program, or may; nil says none does.
 	Running func(name string) bool
 	// Aim, when set, is the free share at which a filesystem has enough, in place of Reached.

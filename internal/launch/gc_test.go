@@ -166,3 +166,45 @@ func TestGCLimitedToOwnedWorktreesLeavesEveryOtherWorktreeAndBranch(t *testing.T
 		})
 	}
 }
+
+func TestTheIdleWindowReadsHeadIndexAndReflogWhereverTheGitdirPoints(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		relative bool
+	}{
+		{"absolute gitdir", false},
+		{"relative gitdir", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base, _ := filepath.EvalSymlinks(t.TempDir())
+			run(t, base, "git", "init", "-q", "-b", "main", "repo")
+			repo := filepath.Join(base, "repo")
+			run(t, repo, "git", "commit", "-q", "--allow-empty", "-m", "root")
+			wt := filepath.Join(base, "repo-wt-feature")
+			run(t, repo, "git", "worktree", "add", "-q", "-b", "feature", wt)
+			if c.relative {
+				os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: ../repo/.git/worktrees/repo-wt-feature\n"), 0o644)
+			}
+			run(t, wt, "git", "commit", "-q", "--allow-empty", "-m", "work")
+			admin, err := git(wt, "rev-parse", "--absolute-git-dir")
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := time.Now().Add(-48 * time.Hour)
+			for _, p := range []string{wt, filepath.Join(admin, "HEAD"), filepath.Join(admin, "index"), filepath.Join(admin, "logs", "HEAD")} {
+				if err := os.Chtimes(p, old, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if age := time.Since(activity(wt)); age > time.Hour {
+				t.Fatalf("activity %v ago, want the reflog's commit just now", age)
+			}
+			later := time.Now().Add(-time.Minute)
+			os.Remove(filepath.Join(admin, "logs", "HEAD"))
+			os.Chtimes(filepath.Join(admin, "HEAD"), later, later)
+			if age := time.Since(activity(wt)); age > time.Hour {
+				t.Fatalf("activity %v ago, want HEAD's move a minute ago", age)
+			}
+		})
+	}
+}

@@ -116,7 +116,7 @@ func TestAndroidDevicesGoOnlyWhenNothingRunsOrNamesThem(t *testing.T) {
 			t.Setenv("ANDROID_AVD_HOME", "")
 			t.Setenv("ANDROID_USER_HOME", "")
 			e := Env{Home: home, Now: time.Now,
-				Holders:  func() ([]string, error) { return held, nil },
+				Holders:  func() (Holds, error) { return holding(held...), nil },
 				Commands: func() ([][]string, error) { return [][]string{{"zsh"}, c.args}, nil },
 				Named:    func(n string) bool { return c.named && n == "demo_device" }}
 			r := androidAVDs(context.Background(), e)
@@ -145,7 +145,7 @@ func TestAndroidDevicesStayWhenTheProcessTableCannotBeRead(t *testing.T) {
 	t.Setenv("ANDROID_AVD_HOME", "")
 	t.Setenv("ANDROID_USER_HOME", "")
 	e := Env{Home: home, Now: func() time.Time { return time.Now().Add(30 * 24 * time.Hour) },
-		Holders:  func() ([]string, error) { return nil, errors.New("no process table") },
+		Holders:  func() (Holds, error) { return nil, errors.New("no process table") },
 		Commands: func() ([][]string, error) { return nil, nil }}
 	if r := androidAVDs(context.Background(), e); !r.Blocked {
 		t.Fatalf("report %+v", r)

@@ -174,13 +174,15 @@ func goTrim(ctx context.Context, e Env, floor int64, minAge time.Duration) Repor
 
 var goBuildDir = regexp.MustCompile(`^go-build[0-9]+$`)
 
-// staleBuildDirs removes go-build temp dirs a killed build left: unchanged for staleAge and held by no live process.
+// staleBuildDirs removes go-build temp dirs a killed build left: unchanged for staleAge and held by no live process. Each dir it
+// removes, finds recent or held, or fails to remove is an item.
 func staleBuildDirs(ctx context.Context, e Env) Report {
 	roots := []string{os.TempDir(), "/tmp", goEnv(ctx, e, "GOTMPDIR")}
 	seen := map[string]bool{}
-	var held []string
+	var held Holds
+	read := false
+	var r Report
 	var names []string
-	var freed int64
 	cutoff := e.Now().Add(-staleAge)
 	for _, root := range roots {
 		if root == "" || seen[root] || !e.may(root) || !e.Needed(root) {
@@ -197,29 +199,37 @@ func staleBuildDirs(ctx context.Context, e Env) Report {
 			}
 			path := filepath.Join(root, d.Name())
 			if !unchangedSince(path, cutoff) {
+				r.Items = append(r.Items, Item{Path: path, Kept: fmt.Sprintf("changed within %v", staleAge)})
 				continue
 			}
-			if held == nil {
+			if !read {
 				if held, err = e.Holders(); err != nil {
-					return Report{Skipped: "cannot read what processes hold: " + err.Error(), Blocked: true}
+					return Report{Skipped: "cannot read what processes hold: " + err.Error(), Blocked: true, Items: r.Items}
 				}
-				held = append(held, "")
+				read = true
 			}
 			real, err := filepath.EvalSymlinks(path)
 			if err != nil {
 				real = path
 			}
-			if slices.ContainsFunc(held, func(h string) bool {
-				return h == path || strings.HasPrefix(h, path+"/") || h == real || strings.HasPrefix(h, real+"/")
-			}) {
+			h, ok := held.Under(path)
+			if !ok {
+				h, ok = held.Under(real)
+			}
+			if ok {
+				r.Items = append(r.Items, Item{Path: path, Kept: h.Why})
 				continue
 			}
 			size := dirSize(path)
-			if !e.Dry && os.RemoveAll(path) != nil {
-				continue
+			if !e.Dry {
+				if err := os.RemoveAll(path); err != nil {
+					r.Items = append(r.Items, Item{Path: path, Bytes: size, Kept: "removal failed: " + err.Error()})
+					continue
+				}
 			}
-			freed += size
+			r.Freed += size
 			names = append(names, path)
+			r.Items = append(r.Items, Item{Path: path, Bytes: size, Rule: fmt.Sprintf("go-build dir unchanged %v, no process or pane holds it", staleAge)})
 		}
 	}
 	verb := "removed"
@@ -227,9 +237,11 @@ func staleBuildDirs(ctx context.Context, e Env) Report {
 		verb = "would remove"
 	}
 	if len(names) == 0 {
-		return Report{Did: "no stale go-build dirs", Quiet: true}
+		r.Did, r.Quiet = "no stale go-build dirs", true
+		return r
 	}
-	return Report{Did: fmt.Sprintf("%s %d go-build dirs: %s", verb, len(names), strings.Join(names, " ")), Freed: freed}
+	r.Did = fmt.Sprintf("%s %d go-build dirs: %s", verb, len(names), strings.Join(names, " "))
+	return r
 }
 
 // unchangedSince reports whether path and its direct children last changed before cutoff.
@@ -262,27 +274,6 @@ func dirSize(path string) int64 {
 		return nil
 	})
 	return n
-}
-
-// Holders are the paths every live process holds: its working directory, open files and absolute arguments.
-func Holders() ([]string, error) {
-	procs, err := proc.List()
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range procs {
-		if d := proc.Cwd(p.PID); d != "" {
-			out = append(out, d)
-		}
-		out = append(out, proc.Files(p.PID)...)
-		for _, a := range p.Args {
-			if _, after, ok := strings.Cut(a, "/"); ok {
-				out = append(out, "/"+after)
-			}
-		}
-	}
-	return out, nil
 }
 
 // Commands are every live process's arguments.
@@ -427,32 +418,42 @@ func derivedData(ctx context.Context, e Env) Report {
 		at   time.Time
 	}
 	var old []project
+	var r Report
 	cutoff := e.Now().Add(-staleAge)
 	for _, d := range entries {
 		path := filepath.Join(dir, d.Name())
-		if info, err := d.Info(); err == nil && d.IsDir() && unchangedSince(path, cutoff) {
+		info, err := d.Info()
+		switch {
+		case err != nil || !d.IsDir():
+		case unchangedSince(path, cutoff):
 			old = append(old, project{path, info.ModTime()})
+		default:
+			r.Items = append(r.Items, Item{Path: path, Kept: fmt.Sprintf("changed within %v", staleAge)})
 		}
 	}
 	sort.Slice(old, func(i, j int) bool { return old[i].at.Before(old[j].at) })
 	var names []string
-	var freed int64
 	for _, p := range old {
 		if ctx.Err() != nil || !e.Dry && e.Enough() {
 			break
 		}
 		size := dirSize(p.path)
-		if !e.Dry && os.RemoveAll(p.path) != nil {
-			continue
+		if !e.Dry {
+			if err := os.RemoveAll(p.path); err != nil {
+				r.Items = append(r.Items, Item{Path: p.path, Bytes: size, Kept: "removal failed: " + err.Error()})
+				continue
+			}
 		}
-		freed += size
+		r.Freed += size
 		names = append(names, filepath.Base(p.path))
+		r.Items = append(r.Items, Item{Path: p.path, Bytes: size, Rule: fmt.Sprintf("DerivedData project unchanged %v while Xcode builds nothing", staleAge)})
 	}
 	verb := "removed"
 	if e.Dry {
 		verb = "would remove"
 	}
-	return Report{Did: fmt.Sprintf("%s %d of %d projects: %s", verb, len(names), len(entries), strings.Join(names, " ")), Freed: freed, Quiet: len(names) == 0}
+	r.Did, r.Quiet = fmt.Sprintf("%s %d of %d projects: %s", verb, len(names), len(entries), strings.Join(names, " ")), len(names) == 0
+	return r
 }
 
 func lastLine(out string) string {

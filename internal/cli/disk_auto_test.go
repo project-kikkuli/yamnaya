@@ -3,13 +3,18 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/project-kikkuli/yamnaya/internal/disk"
+	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
+	"github.com/project-kikkuli/yamnaya/internal/host/tmux/tmuxtest"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
 )
 
@@ -105,6 +110,102 @@ func leads(lines, paths []string) bool {
 		}
 	}
 	return true
+}
+
+func TestAPathAPassFailsToRemoveIsLoggedAsRefusedWithWhy(t *testing.T) {
+	for _, c := range []struct {
+		step string
+		dir  func(home, tmp string) string
+	}{
+		{"go temp dirs", func(_, tmp string) string { return filepath.Join(tmp, "go-build123") }},
+		{"xcode deriveddata", func(home, _ string) string {
+			return filepath.Join(home, "Library", "Developer", "Xcode", "DerivedData", "demo-abc")
+		}},
+		{"android emulators", func(home, _ string) string { return filepath.Join(home, ".android", "avd", "demo.avd") }},
+	} {
+		t.Run(c.step, func(t *testing.T) {
+			base := t.TempDir()
+			home, tmp := filepath.Join(base, "home"), filepath.Join(base, "tmp")
+			t.Setenv("TMPDIR", tmp)
+			t.Setenv("ANDROID_AVD_HOME", "")
+			t.Setenv("ANDROID_USER_HOME", "")
+			dir := c.dir(home, tmp)
+			locked := filepath.Join(dir, "locked")
+			os.MkdirAll(locked, 0o755)
+			os.WriteFile(filepath.Join(locked, "f"), []byte("x"), 0o644)
+			old := time.Now().Add(-30 * 24 * time.Hour)
+			for _, p := range []string{filepath.Join(locked, "f"), locked, dir} {
+				os.Chtimes(p, old, old)
+			}
+			os.Chmod(locked, 0o555)
+			t.Cleanup(func() { os.Chmod(locked, 0o755) })
+			free := 0.25
+			e := disk.Env{Force: true, Home: home, Paths: []string{"/x"}, Stat: usageAt(&free), Now: time.Now, Aim: autoFree,
+				May:      func(p string) bool { return strings.HasPrefix(p, base) },
+				Find:     func(string) string { return "" },
+				Holders:  func() (disk.Holds, error) { return nil, nil },
+				Commands: func() ([][]string, error) { return nil, nil },
+				Running:  func(string) bool { return false }}
+			steps := slices.DeleteFunc(disk.AutoSteps(e), func(s disk.Step) bool { return s.Name != c.step })
+			dirState := t.TempDir()
+			if err := (autoPass{dir: dirState, env: e, steps: steps}).run(context.Background(), io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(autoLogPath(dirState))
+			want := fmt.Sprintf(`refused step=%q path=%q`, c.step, dir)
+			if !strings.Contains(string(raw), want) || !strings.Contains(string(raw), `reason="removal failed: `) {
+				t.Fatalf("log %s lacks %s with the failure", raw, want)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAWorktreeAPaneOrUnreadableProcessHoldsIsRefusedWithWhatHoldsIt(t *testing.T) {
+	isolate(t, func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			hold func(wt string) disk.Hold
+		}{
+			{"a pane of another tmux server works inside", func(wt string) disk.Hold {
+				return disk.Hold{Path: wt + "/src", Why: "tmux pane %3 on /tmp/tmux-501/default works in " + wt + "/src"}
+			}},
+			{"a root shell whose cwd cannot be read runs in a pane inside", func(wt string) disk.Hold {
+				return disk.Hold{Path: wt, Why: "process 11 (bash), whose cwd cannot be read, runs in tmux pane %3 on /tmp/tmux-501/default at " + wt}
+			}},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				base, _ := filepath.EvalSymlinks(t.TempDir())
+				git(t, base, "init", "-q", "--bare", "-b", "main", "origin.git")
+				git(t, base, "clone", "-q", filepath.Join(base, "origin.git"), "repo")
+				repo := filepath.Join(base, "repo")
+				git(t, repo, "commit", "-q", "--allow-empty", "-m", "root")
+				git(t, repo, "push", "-q", "origin", "main")
+				wt := launch.WorktreePath(repo, "feature")
+				git(t, repo, "worktree", "add", "-q", "-b", "feature", wt, "origin/main")
+				old := time.Now().Add(-48 * time.Hour)
+				admin := filepath.Join(repo, ".git", "worktrees", filepath.Base(wt))
+				for _, p := range []string{wt, filepath.Join(admin, "HEAD"), filepath.Join(admin, "index")} {
+					os.Chtimes(p, old, old)
+				}
+				os.Remove(filepath.Join(admin, "logs", "HEAD"))
+				state := t.TempDir()
+				l := launcher{srv: &tmux.Host{Socket: tmuxtest.Socket(t), Kind: tmux.Server}, records: launch.Records{Dir: filepath.Join(state, "launches")},
+					removals: filepath.Join(state, "gc.log"), everywhere: true}
+				h := c.hold(wt)
+				e := disk.Env{Now: time.Now, Holders: func() (disk.Holds, error) { return disk.Holds{h}, nil }}
+				r := l.deadWorktrees([]string{repo}, e, time.Hour, func(string) bool { return false }).Run(context.Background())
+				if len(r.Items) != 1 || r.Items[0].Kept != "C4 "+launch.KeepInUse+": "+h.Why {
+					t.Fatalf("items %+v, want %s refused for %q (%v)", r.Items, wt, h.Why, r.Err)
+				}
+				if _, err := os.Stat(wt); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	})
 }
 
 func TestAPassKilledMidwaySaysItStartedSoARestartDoesNotRerunIt(t *testing.T) {

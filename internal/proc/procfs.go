@@ -40,7 +40,7 @@ func readProc(root string) ([]Proc, error) {
 			continue
 		}
 		p, ok := parseStat(pid, string(stat), uptime)
-		if !ok {
+		if !ok || zombie(string(stat)) {
 			continue
 		}
 		if cmd, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil && len(cmd) > 0 {
@@ -69,6 +69,12 @@ func parseStat(pid int, stat string, uptime float64) (Proc, bool) {
 	}
 	elapsed := time.Duration((uptime - start/clockTicks) * float64(time.Second)).Round(10 * time.Millisecond)
 	return Proc{PID: pid, PPID: ppid, TTY: ttyName(tty), Elapsed: max(elapsed, 0), Args: []string{stat[open+1 : end]}}, true
+}
+
+// zombie reports whether a stat line's state says the process exited and only waits to be reaped, so it runs nothing.
+func zombie(stat string) bool {
+	f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+	return len(f) > 0 && (f[0] == "Z" || f[0] == "X")
 }
 
 // ttyName names a tty_nr device: majors 136-143 are /dev/pts, 4 is the virtual consoles.

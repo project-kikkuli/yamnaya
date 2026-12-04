@@ -390,9 +390,9 @@ func TestStaleBuildDirsGoOnlyWhenOldAndUnheld(t *testing.T) {
 			os.Chtimes(other, old, old)
 			e := Env{Force: true, Now: time.Now, Stat: fixed(nil), Find: func(string) string { return "" },
 				May:     func(p string) bool { return p == root },
-				Holders: func() ([]string, error) { return nil, nil }}
+				Holders: func() (Holds, error) { return nil, nil }}
 			if c.held != nil {
-				e.Holders = func() ([]string, error) { return c.held(dir), nil }
+				e.Holders = func() (Holds, error) { return holding(c.held(dir)...), nil }
 			}
 			staleBuildDirs(context.Background(), e)
 			if _, err := os.Stat(dir); (err == nil) != c.kept {
@@ -533,7 +533,7 @@ func TestStaleBuildDirsStayWhenTheProcessTableCannotBeRead(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.Chtimes(dir, old, old)
 	e := Env{Force: true, Now: time.Now, Stat: fixed(nil), Find: func(string) string { return "" }, May: func(p string) bool { return p == root },
-		Holders: func() ([]string, error) { return nil, os.ErrPermission }}
+		Holders: func() (Holds, error) { return nil, os.ErrPermission }}
 	if r := staleBuildDirs(context.Background(), e); !r.Blocked {
 		t.Fatalf("report %+v", r)
 	}

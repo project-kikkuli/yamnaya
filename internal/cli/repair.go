@@ -25,6 +25,7 @@ import (
 	"github.com/project-kikkuli/yamnaya"
 	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 	"github.com/project-kikkuli/yamnaya/internal/core"
+	"github.com/project-kikkuli/yamnaya/internal/disk"
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
 	"github.com/project-kikkuli/yamnaya/internal/proc"
 	"github.com/project-kikkuli/yamnaya/internal/repair"
@@ -319,16 +320,7 @@ func (localProbes) Stop(pid int) error {
 }
 
 func (localProbes) DeadSockets() []string {
-	return deadSockets(tmuxDir(), filepath.Join("/tmp", fmt.Sprintf("ym-%d-*", os.Getuid())))
-}
-
-// tmuxDir is where tmux keeps this user's server sockets.
-func tmuxDir() string {
-	base := os.Getenv("TMUX_TMPDIR")
-	if base == "" {
-		base = "/tmp"
-	}
-	return filepath.Join(base, fmt.Sprintf("tmux-%d", os.Getuid()))
+	return deadSockets(disk.TmuxDir(), filepath.Join("/tmp", fmt.Sprintf("ym-%d-*", os.Getuid())))
 }
 
 // deadSockets are the sockets in dir and matching glob that refuse a connection, so no server listens on them.

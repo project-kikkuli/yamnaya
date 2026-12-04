@@ -163,8 +163,9 @@ func Base(root string) string {
 	return ""
 }
 
-// touched is the newest change to the worktree's directory, its HEAD or its newest reflog entry. The index and the
-// reflog file's own mtime are left out because any git status rewrites the one and git gc's reflog expiry the other.
+// touched is the newest change to the worktree's directory, its HEAD or its newest reflog entry, read from the git dir git itself
+// resolves, relative gitdir or not. The index and the reflog file's own mtime are left out because any git status rewrites the one
+// and git gc's reflog expiry the other.
 func touched(path string) time.Time {
 	var newest time.Time
 	see := func(t time.Time) {
@@ -178,11 +179,9 @@ func touched(path string) time.Time {
 		}
 	}
 	stat(path)
-	if b, err := os.ReadFile(filepath.Join(path, ".git")); err == nil {
-		if admin, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: "); ok {
-			stat(filepath.Join(admin, "HEAD"))
-			see(lastEntry(filepath.Join(admin, "logs", "HEAD")))
-		}
+	if admin, err := look(path, "rev-parse", "--absolute-git-dir"); err == nil {
+		stat(filepath.Join(admin, "HEAD"))
+		see(lastEntry(filepath.Join(admin, "logs", "HEAD")))
 	}
 	return newest
 }

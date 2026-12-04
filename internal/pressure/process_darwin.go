@@ -75,6 +75,7 @@ func percent(prev, cur cpuMark, started time.Time) float64 {
 // processorTime reads struct proc_taskinfo, whose user and system time in mach ticks follow two 8-byte sizes.
 func processorTime(pid int) (time.Duration, bool) {
 	var buf [taskInfoSize]byte
+	//lint:ignore SA1019 proc_info has no libSystem wrapper reachable without cgo, and darwin builds of ym cross-compile with CGO_ENABLED=0.
 	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, procInfoPID, uintptr(pid), procTaskInfo, 0, uintptr(unsafe.Pointer(&buf[0])), taskInfoSize)
 	if errno != 0 || n != taskInfoSize {
 		return 0, false

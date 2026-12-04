@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -116,7 +115,7 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	case !e.may(home):
 		return Report{Skipped: "not this ym's devices: " + home}
 	}
-	var held []string
+	var held Holds
 	var cmds [][]string
 	if held, err = e.Holders(); err == nil {
 		cmds, err = e.Commands()
@@ -136,9 +135,13 @@ func androidAVDs(ctx context.Context, e Env) Report {
 			continue
 		}
 		dir := filepath.Join(home, d.Name())
+		hold, holding := held.Under(dir)
 		switch {
-		case avdRunning(name, dir, held, cmds):
+		case avdRunning(name, cmds):
 			r.Items = append(r.Items, Item{Path: dir, Kept: "an emulator runs it"})
+			continue
+		case holding:
+			r.Items = append(r.Items, Item{Path: dir, Kept: "an emulator runs it: " + hold.Why})
 			continue
 		case e.Named != nil && e.Named(name):
 			r.Items = append(r.Items, Item{Path: dir, Kept: "a live session names it"})
@@ -147,7 +150,8 @@ func androidAVDs(ctx context.Context, e Env) Report {
 		if unchangedSince(dir, cutoff) {
 			size := dirSize(dir)
 			if !e.Dry {
-				if os.RemoveAll(dir) != nil {
+				if err := os.RemoveAll(dir); err != nil {
+					r.Items = append(r.Items, Item{Path: dir, Bytes: size, Kept: "removal failed: " + err.Error()})
 					continue
 				}
 				if err := os.Remove(filepath.Join(home, name+".ini")); err != nil && !os.IsNotExist(err) {
@@ -162,8 +166,11 @@ func androidAVDs(ctx context.Context, e Env) Report {
 		for _, s := range snaps {
 			path := filepath.Join(dir, "snapshots", s.Name())
 			size := dirSize(path)
-			if !e.Dry && os.RemoveAll(path) != nil {
-				continue
+			if !e.Dry {
+				if err := os.RemoveAll(path); err != nil {
+					r.Items = append(r.Items, Item{Path: path, Bytes: size, Kept: "removal failed: " + err.Error()})
+					continue
+				}
 			}
 			r.Freed += size
 			r.Items = append(r.Items, Item{Path: path, Bytes: size, Rule: "snapshot of a device no emulator runs and no live session names"})
@@ -181,11 +188,8 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	return r
 }
 
-// avdRunning reports whether a process holds the device's files or names it to an emulator, as -avd name or @name.
-func avdRunning(name, dir string, held []string, cmds [][]string) bool {
-	if slices.ContainsFunc(held, func(h string) bool { return h == dir || strings.HasPrefix(h, dir+"/") }) {
-		return true
-	}
+// avdRunning reports whether a process names the device to an emulator, as -avd name or @name.
+func avdRunning(name string, cmds [][]string) bool {
 	for _, args := range cmds {
 		for i, a := range args {
 			if a == "@"+name || a == "-avd" && i+1 < len(args) && args[i+1] == name {

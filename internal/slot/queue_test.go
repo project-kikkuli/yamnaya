@@ -696,8 +696,18 @@ func TestThrottlingASessionWithAQueuedSlotWaiter(t *testing.T) {
 			for _, p := range throttle.Paused {
 				stopped[filepath.Base(p.Command)] = true
 			}
-			if !stopped["sh"] || stopped[c.binary] == c.spared {
-				t.Fatalf("stopped %v, want sh, and %s spared %v", stopped, c.binary, c.spared)
+			procs, err := list()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sh := "sh"
+			for _, p := range procs {
+				if p.PID == head.cmd.Process.Pid {
+					sh = filepath.Base(p.Command)
+				}
+			}
+			if !stopped[sh] || stopped[c.binary] == c.spared {
+				t.Fatalf("stopped %v, want %s, and %s spared %v", stopped, sh, c.binary, c.spared)
 			}
 
 			release[0]()

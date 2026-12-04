@@ -240,12 +240,21 @@ var conditions = map[string]string{
 // just fetched, and that no process, pane, live session or goal holds, whatever their idle time.
 func (l launcher) deadWorktrees(repos []string, e disk.Env, idle time.Duration, referenced func(string) bool) disk.Step {
 	return disk.Step{Name: "dead worktrees", Tier: 1, Run: func(context.Context) disk.Report {
-		policy := launch.Policy{Strict: true, Idle: idle, Held: e.Holders, Referenced: referenced, Sessions: l.sessionPaths}
+		var seen disk.Holds
+		held := func() ([]string, error) {
+			h, err := e.Holders()
+			seen = append(seen, h...)
+			return h.Paths(), err
+		}
+		policy := launch.Policy{Strict: true, Idle: idle, Held: held, Referenced: referenced, Sessions: l.sessionPaths}
 		swept, _ := l.gcWith(repos, e.Dry, true, policy)
 		var r disk.Report
 		var errs []error
 		for _, s := range swept {
 			for _, t := range s.Trees {
+				if h, ok := seen.Under(t.Path); t.Keep == launch.KeepInUse && ok {
+					t.Why = h.Why
+				}
 				if t.Keep == "" {
 					r.Freed += t.Size
 					r.Items = append(r.Items, disk.Item{Path: t.Path, Bytes: t.Size, Rule: fmt.Sprintf("%s; branch %q at %s", t.Why, cmp.Or(t.Branch, "detached HEAD"), t.Head)})
@@ -282,11 +291,14 @@ func buildOutputs(repos []string, e disk.Env, idle time.Duration) disk.Step {
 				continue
 			}
 			seen[root] = true
-			outs, err := launch.BuildOutputs(root, e.Now(), idle, held, e.Dry)
+			outs, err := launch.BuildOutputs(root, e.Now(), idle, held.Paths(), e.Dry)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", root, err))
 			}
 			for _, o := range outs {
+				if h, ok := held.Under(o.Path); o.Keep == launch.KeepInUse && ok {
+					o.Why = h.Why
+				}
 				if o.Keep == "" {
 					r.Freed += o.Size
 					r.Items = append(r.Items, disk.Item{Path: o.Path, Bytes: o.Size, Rule: o.Why})

@@ -11,6 +11,9 @@ func TestReadProcParsesStatAndCmdline(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := Index(procs)
+	if _, ok := table[4245]; ok {
+		t.Error("listed a zombie, which runs nothing")
+	}
 	if len(table) != 3 {
 		t.Fatalf("read %d processes: %+v", len(table), procs)
 	}
