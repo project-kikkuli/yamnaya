@@ -1221,11 +1221,12 @@ func TestAResumeWithNoConversationStartsOverOnAUsableLogin(t *testing.T) {
 	})
 }
 
-func TestALoginAtItsLimitAlwaysHasItsOneItemWhateverSawIt(t *testing.T) {
+func TestQuotaOwnerItemsRequireWorkThatCannotMoveAutomatically(t *testing.T) {
 	isolate(t, func(t *testing.T) {
 		for _, c := range []struct {
-			name string
-			see  func(*testing.T, queueWorld, time.Time)
+			name      string
+			wantItems int
+			see       func(*testing.T, queueWorld, time.Time)
 			// moved says the session leaves the login; a limit row an event outdated by minutes still counts.
 			moved bool
 		}{
@@ -1237,7 +1238,7 @@ func TestALoginAtItsLimitAlwaysHasItsOneItemWhateverSawIt(t *testing.T) {
 				w.session.Status = core.Idle
 				tickFailover(t, w, now, quotaEvent(w, now.Add(5*time.Minute)))
 			}},
-			{name: "limit row with no event, refused resume", see: func(t *testing.T, w queueWorld, _ time.Time) {
+			{name: "limit row with no event, refused resume", wantItems: 1, see: func(t *testing.T, w queueWorld, _ time.Time) {
 				*w.alive = false
 				me := personal(t, w)
 				quotaLimits(t, w.state, limit(w.def, 100, time.Now().Add(time.Hour)), limit(w.work, 100, time.Now().Add(time.Hour)), limit(me, 100, time.Now().Add(time.Hour)))
@@ -1255,8 +1256,8 @@ func TestALoginAtItsLimitAlwaysHasItsOneItemWhateverSawIt(t *testing.T) {
 				c.see(t, w, now)
 				c.see(t, w, now)
 				items, err := w.l.core.Store.Items(core.ItemFilter{})
-				if err != nil || len(items) != 1 {
-					t.Fatalf("owner items %d, %v, want 1", len(items), err)
+				if err != nil || len(items) != c.wantItems {
+					t.Fatalf("owner items %d, %v, want %d", len(items), err, c.wantItems)
 				}
 				rec, _ := w.l.records.Find(w.rec.Key)
 				if c.moved != (rec.Profile == "claude-work") {

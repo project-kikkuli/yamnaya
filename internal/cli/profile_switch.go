@@ -88,7 +88,12 @@ func (l launcher) blockSwitch(ref, id string, err error) {
 		if m.State == "running" || id != "auto" && m.Destination.ID != id {
 			return false
 		}
+		var deferred *core.LaunchDeferred
+		m.CapacityWait = errors.As(err, &deferred)
 		m.Blocked = err.Error()
+		if m.CapacityWait {
+			m.Blocked, m.Fingerprint, m.BlockedAt = deferred.Reason, "", l.now()
+		}
 		return true
 	})
 }
@@ -314,6 +319,11 @@ func (l launcher) switchProfile(ref, id, reason string) (core.SwitchOutcome, err
 	if err = saveMigration(dir, m); err != nil {
 		return none, err
 	}
+	if l.core != nil {
+		if err := l.core.CheckLaunch(core.NewLaunch{Repo: rec.Worktree.Path}); err != nil {
+			return none, l.pendingCapacity(m, live.ID != "", err)
+		}
+	}
 	if live.ID != "" {
 		if err = l.drainNative(children, live.PID); err != nil {
 			return none, errors.Join(err, hold())
@@ -337,13 +347,17 @@ func (l launcher) switchProfile(ref, id, reason string) (core.SwitchOutcome, err
 	once.resumeNote = ""
 	msg, err := once.revive(rec)
 	if err != nil {
-		return none, fmt.Errorf("profile %s selected, but resume failed: %w; original conversation: %s", dest.ID, err, profileResume(source))
+		m, loadErr := loadMigration(dir, rec.Harness, rec.Session)
+		if loadErr != nil {
+			return none, errors.Join(err, loadErr)
+		}
+		return none, fmt.Errorf("profile %s selected, but resume failed: %w; original conversation: %s", dest.ID, l.pendingCapacity(m, false, err), profileResume(source))
 	}
 	m, err = loadMigration(dir, rec.Harness, rec.Session)
 	if err != nil {
 		return none, err
 	}
-	m.State, m.Blocked = "running", ""
+	m.State, m.Blocked, m.CapacityWait = "running", "", false
 	if err = saveMigration(dir, m); err != nil {
 		return none, err
 	}

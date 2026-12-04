@@ -205,21 +205,77 @@ func claimLogin(dir string, p profile.Profile, now time.Time) error {
 }
 
 // sessionOn is a session on the login that an owner item can be filed against, empty when nobody is on it.
-func (l launcher) sessionOn(p profile.Profile, b core.Board, all []launch.Record) string {
+func (l launcher) sessionOn(p profile.Profile, b core.Board, all []launch.Record) (string, error) {
 	on := func(harness, id, account string) bool {
-		return harness == p.Harness && (p.Account != "" && account == p.Account || profile.ID(id) == profile.ID(p.ID))
+		if harness != p.Harness {
+			return false
+		}
+		if p.Account != "" && account != "" {
+			return account == p.Account
+		}
+		return profile.ID(id) == profile.ID(p.ID)
+	}
+	live := map[string]bool{}
+	unresolved := func(harness, session string) (bool, error) {
+		m, err := loadMigration(filepath.Dir(l.records.Dir), harness, session)
+		if err != nil {
+			return false, err
+		}
+		if m.Version != 0 && m.State != "running" {
+			return false, nil
+		}
+		a, err := loadFailover(filepath.Dir(l.records.Dir), harness, session)
+		if err != nil {
+			return false, err
+		}
+		return a.State.Status != "switched" && a.State.Status != "closed" && a.On == p.Account && a.Recorded != "", nil
 	}
 	for _, s := range b.Sessions {
+		if s.Remote == "" {
+			live[s.ID] = true
+		}
 		if s.Remote == "" && s.ID != "" && on(s.Harness, s.Profile, s.Account) {
-			return s.ID
+			needed, err := unresolved(s.Harness, s.ID)
+			if err != nil {
+				return "", err
+			}
+			if needed {
+				return s.ID, nil
+			}
 		}
 	}
 	for _, r := range all {
-		if !r.IsLanded() && r.Killed.IsZero() && r.Session != "" && on(r.Harness, r.Profile, r.Account) {
-			return r.Session
+		if !live[r.Session] && !r.IsLanded() && r.Killed.IsZero() && r.Session != "" && on(r.Harness, r.Profile, r.Account) {
+			m, err := loadMigration(filepath.Dir(l.records.Dir), r.Harness, r.Session)
+			if err != nil {
+				return "", err
+			}
+			if m.Version != 0 && m.State != "running" {
+				continue
+			}
+			needed, err := unresolved(r.Harness, r.Session)
+			if err != nil {
+				return "", err
+			}
+			if needed {
+				return r.Session, nil
+			}
+			bar, err := readBar(barPath(filepath.Dir(l.records.Dir), p))
+			if err != nil {
+				return "", err
+			}
+			if bar.Item != "" && l.core != nil {
+				it, err := l.core.Store.Item(bar.Item)
+				if err != nil {
+					return "", err
+				}
+				if it.Session == r.Session && (it.State == core.ItemOpen || it.State == core.ItemSnoozed) {
+					return r.Session, nil
+				}
+			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // noteLogin keeps the login's one owner item true while it is barred. It is filed once and restated when the reset or the logins it offers
@@ -315,7 +371,14 @@ func (l launcher) settleLogins(dir string, ps []profile.Profile, b core.Board, a
 			}))
 		}
 		barred := !barredUntil(dir, p, limits, b.At).IsZero()
-		if session := l.sessionOn(p, b, all); barred && (session != "" || record.Item != "") {
+		session, err := l.sessionOn(p, b, all)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if session == "" && record.Item != "" {
+			errs = append(errs, l.closeLoginItem(dir, p, "no unfinished quota-stopped work needs a login decision"))
+		} else if barred && session != "" {
 			errs = append(errs, l.noteLogin(dir, ps, p, session, limits, b.At))
 		}
 		if !barred && record.Item != "" && b.At.After(settled.Until.Add(selfContinueGrace)) {

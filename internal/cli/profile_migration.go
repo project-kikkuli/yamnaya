@@ -39,22 +39,47 @@ func (l launcher) showHeld(m migration, why string) error {
 }
 
 type migration struct {
-	ResumeNote  string          `json:"resume_note,omitempty"`
-	Reason      string          `json:"reason,omitempty"`
-	Version     int             `json:"version"`
-	Source      launch.Record   `json:"source"`
-	Destination profile.Profile `json:"destination"`
-	Expected    string          `json:"expected_rollout"`
-	Head        string          `json:"published_head"`
-	State       string          `json:"state"`
-	Blocked     string          `json:"blocked,omitempty"`
-	Fingerprint string          `json:"fingerprint,omitempty"`
+	ResumeNote   string          `json:"resume_note,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Version      int             `json:"version"`
+	Source       launch.Record   `json:"source"`
+	Destination  profile.Profile `json:"destination"`
+	Expected     string          `json:"expected_rollout"`
+	Head         string          `json:"published_head"`
+	State        string          `json:"state"`
+	Blocked      string          `json:"blocked,omitempty"`
+	CapacityWait bool            `json:"capacity_wait,omitempty"`
+	Fingerprint  string          `json:"fingerprint,omitempty"`
 	// BlockedAt is when serve last tried it, so a host where nothing changes still tries again in time.
 	BlockedAt time.Time  `json:"blocked_at,omitzero"`
 	NoteRead  bool       `json:"note_read,omitempty"`
 	Crew      []busyCrew `json:"crew,omitempty"`
 	// Since is when the record began: a kill mark past it that ym did not make is the owner's.
 	Since time.Time `json:"since,omitzero"`
+}
+
+func (m *migration) capacityReason() (string, bool) {
+	if m.CapacityWait {
+		return m.Blocked, true
+	}
+	if _, reason, ok := strings.Cut(m.Blocked, "queued for machine capacity: "); ok {
+		reason, _, _ = strings.Cut(reason, "; original conversation:")
+		m.CapacityWait, m.Blocked = true, reason
+		return reason, true
+	}
+	return "", false
+}
+
+func (l launcher) pendingCapacity(m migration, live bool, err error) error {
+	var deferred *core.LaunchDeferred
+	if !errors.As(err, &deferred) {
+		return err
+	}
+	if live && m.State == "prepared" {
+		m.State = "queued"
+	}
+	m.CapacityWait, m.Blocked, m.Fingerprint, m.BlockedAt = true, deferred.Reason, "", l.now()
+	return errors.Join(err, saveMigration(filepath.Dir(l.records.Dir), m))
 }
 
 // ownerKilled reports an owner's stop of rec since the switch began.
@@ -68,6 +93,7 @@ func (m *migration) inherit(prior migration) {
 		return
 	}
 	m.Blocked, m.Fingerprint = prior.Blocked, prior.Fingerprint
+	m.CapacityWait = prior.CapacityWait
 	if m.Reason == "" {
 		m.Reason = prior.Reason
 	}
@@ -96,6 +122,7 @@ func loadMigration(dir, harness, id string) (migration, error) {
 		return m, err
 	}
 	err = json.Unmarshal(b, &m)
+	m.capacityReason()
 	return m, err
 }
 func (l launcher) finishMigration(m migration) (launch.Record, error) {
@@ -280,7 +307,7 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 				return err
 			}
 			m.State = "running"
-			m.Blocked = ""
+			m.Blocked, m.CapacityWait = "", false
 			if err = saveMigration(dir, m); err != nil {
 				return err
 			}
@@ -328,6 +355,23 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 		} else if decided {
 			continue
 		}
+		if _, waiting := m.capacityReason(); waiting {
+			if err := l.core.CheckLaunch(core.NewLaunch{Repo: m.Source.Worktree.Path}); err != nil {
+				var deferred *core.LaunchDeferred
+				if !errors.As(err, &deferred) {
+					return err
+				}
+				m.Blocked, m.BlockedAt = deferred.Reason, l.now()
+				if err = saveMigration(dir, m); err != nil {
+					return err
+				}
+				continue
+			}
+			m.CapacityWait, m.Blocked, m.Fingerprint = false, "", ""
+			if err = saveMigration(dir, m); err != nil {
+				return err
+			}
+		}
 		if s, ok := b.Session(m.Source.Session); ok {
 			if err := l.turnEnded(s, nil); err != nil {
 				if err = l.showWaiting(m, s, err); err != nil {
@@ -358,17 +402,23 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 		next.toHarness = m.Destination.Harness
 		_, attemptErr := next.QueueProfileSwitch(ref, m.Destination.ID, m.Reason)
 		if attemptErr != nil && !errors.Is(attemptErr, profile.ErrOperationBusy) {
+			var deferred *core.LaunchDeferred
+			capacity := errors.As(attemptErr, &deferred)
 			err = l.updatePending(m.Source.Harness, m.Source.Session, func(latest *migration) bool {
 				if latest.Destination.ID != m.Destination.ID {
 					return false
 				}
 				latest.Blocked, latest.Fingerprint, latest.BlockedAt = attemptErr.Error(), fingerprint, time.Now()
+				latest.CapacityWait = capacity
+				if capacity {
+					latest.Blocked, latest.Fingerprint = deferred.Reason, ""
+				}
 				return true
 			})
 			if err != nil {
 				return err
 			}
-			if m.State != "queued" && l.core != nil {
+			if !capacity && m.State != "queued" && l.core != nil {
 				text := fmt.Sprintf("agent %s (%s) was stopped for a login switch to %s that has not finished: %v. ym keeps trying; ym revive %s brings it back by hand.", core.Short(m.Source.Session), m.Source.Key, m.Destination.ID, attemptErr, m.Source.Key)
 				if err = l.core.NoticeStuckSwitch(b, m.Source.Session, m.Source.AttachedAt.Unix(), text); err != nil {
 					return err
@@ -594,30 +644,18 @@ func (l launcher) PendingSwitches() map[string]core.Switching {
 		if err != nil {
 			continue
 		}
-		var m struct {
-			Version int    `json:"version"`
-			State   string `json:"state"`
-			Blocked string `json:"blocked"`
-			Head    string `json:"published_head"`
-			Source  struct {
-				Harness string `json:"harness"`
-				Session string `json:"session"`
-			} `json:"source"`
-			Destination struct {
-				ID      string `json:"id"`
-				Harness string `json:"harness"`
-			} `json:"destination"`
-		}
+		var m migration
 		if json.Unmarshal(raw, &m) != nil || m.Version != 1 || m.State == "running" {
 			continue
 		}
+		m.capacityReason()
 		to := m.Destination.ID
 		if m.Destination.Harness != m.Source.Harness {
 			to = m.Destination.Harness + "/" + to
 		}
-		out[m.Source.Harness+":"+m.Source.Session] = core.Switching{To: to, Blocked: m.Blocked, Stopped: m.State != "queued"}
+		out[m.Source.Harness+":"+m.Source.Session] = core.Switching{To: to, Blocked: m.Blocked, Stopped: m.State != "queued", CapacityWait: m.CapacityWait}
 		if m.Head != "" {
-			out[m.Destination.Harness+":"+m.Head] = core.Switching{To: to, Blocked: m.Blocked, Stopped: true}
+			out[m.Destination.Harness+":"+m.Head] = core.Switching{To: to, Blocked: m.Blocked, Stopped: true, CapacityWait: m.CapacityWait}
 		}
 	}
 	return out

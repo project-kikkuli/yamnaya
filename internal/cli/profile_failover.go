@@ -577,7 +577,12 @@ func (l launcher) Failover(b core.Board) error {
 			note += " Inspect filesystem effects before continuing the unfinished work, and do not blindly replay the previous prompt."
 		}
 		out, switchErr := l.failoverSwitch(rec, target, note, fmt.Sprintf("the %s login %s is out of its subscription limit until %s", e.Harness, profile.ID(e.Profile), when))
+		var deferred *core.LaunchDeferred
 		switch {
+		case errors.As(switchErr, &deferred):
+			a.State.Status, a.State.Reason = "capacity", deferred.Reason
+			delete(a.Failed, target.Account)
+			delete(a.Why, target.Account)
 		case errors.Is(switchErr, profile.ErrOperationBusy), errors.Is(switchErr, errStatusUnanswered), errors.Is(switchErr, errPortHeld):
 			a.State.Status = "blocked"
 			a.State.Target = ""
@@ -714,7 +719,22 @@ func copiedStop(dir string, e core.Exhaustion, rec launch.Record, ok bool) bool 
 		return false
 	}
 	m, err := loadMigration(dir, e.Harness, e.Session)
-	return err == nil && m.Version != 0 && m.Destination.Account == e.Account
+	return err == nil && m.Version != 0 && m.Source.Account != "" && m.Source.Account != m.Destination.Account && m.Destination.Account == e.Account
+}
+
+func (l launcher) CopiedQuotaStop(s core.Session) (bool, time.Time) {
+	rec, ok := l.records.Find(s.ID)
+	dir := filepath.Dir(l.records.Dir)
+	if s.QuotaAt.IsZero() || !copiedStop(dir, core.Exhaustion{Harness: s.Harness, Session: s.ID, Account: s.Account, Seen: s.QuotaAt}, rec, ok) {
+		return false, time.Time{}
+	}
+	p := recordProfile(rec)
+	bar, err := readBar(barPath(dir, p))
+	if err != nil {
+		return false, time.Time{}
+	}
+	bar.settle(l.limits(), p, l.now())
+	return true, bar.Until
 }
 
 // failoverSwitch is the one place ym moves a conversation off an exhausted login by itself, with note as its next message. A refused
@@ -726,7 +746,7 @@ func (l launcher) failoverSwitch(rec launch.Record, target profile.Profile, note
 	out, err := next.QueueProfileSwitch(rec.Session, target.ID, reason)
 	if err != nil {
 		m, loadErr := loadMigration(filepath.Dir(l.records.Dir), rec.Harness, rec.Session)
-		if loadErr == nil && m.State == "queued" && m.Destination.ID == target.ID {
+		if loadErr == nil && m.State == "queued" && m.Destination.ID == target.ID && !errors.Is(err, core.ErrLaunchDeferred) {
 			return core.SwitchOutcome{Queued: true, Message: err.Error()}, nil
 		}
 	}
@@ -747,7 +767,7 @@ func (l launcher) settleBlocked(dir string) error {
 		if err = json.Unmarshal(raw, &a); err != nil {
 			return err
 		}
-		if a.State.Status != "blocked" {
+		if a.State.Status != "blocked" && a.State.Status != "capacity" {
 			continue
 		}
 		rec, ok := l.records.Find(a.State.Session)
@@ -779,7 +799,7 @@ func failoverPending(a failoverAttempt) bool {
 	if a.State.Status == "queued" {
 		return true
 	}
-	if a.State.Status != "blocked" {
+	if a.State.Status != "blocked" && a.State.Status != "capacity" {
 		return false
 	}
 	return a.State.Target != ""

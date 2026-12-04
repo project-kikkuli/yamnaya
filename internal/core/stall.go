@@ -122,7 +122,20 @@ func (s Live) loginWindow(w Limit) bool {
 
 // limited reports whether s sits stopped by a usage limit that has not reset, so no message can move it.
 func (c *Core) limited(b Board, s Live) bool {
-	return !s.QuotaAt.IsZero() && c.now().Before(s.limitUntil(b.Fleet.Limits, c.now()))
+	if s.QuotaAt.IsZero() {
+		return false
+	}
+	if q, ok := c.Launches.(interface {
+		CopiedQuotaStop(Session) (bool, time.Time)
+	}); ok {
+		if copied, until := q.CopiedQuotaStop(s.Session); copied {
+			if c.now().Before(until) {
+				return true
+			}
+			s.QuotaAt = time.Time{}
+		}
+	}
+	return c.now().Before(s.limitUntil(b.Fleet.Limits, c.now()))
 }
 
 // HoldForLimit queues text for the session ref names when a usage limit has it stopped, and reports whether it did.
