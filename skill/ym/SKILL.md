@@ -19,7 +19,7 @@ Never yours to decide silently, so file them: authorization to build, merging (e
 
 `default` is for real product defaults only, never for an engineering choice you could just make. `chore` is only for actions that need the owner's own hands. Before filing one, try the action yourself; file it only if it truly needs the owner's hands (logins, payments, the owner's approvals, anything your safety rules forbid you to do).
 
-A step that needs credentials or tools only the owner's host has, such as the owner's cloud logins or keychain, goes to the owner's host instead of a chore. A manager runs `ym new --host owner --repo <repo> "<narrow prompt>"`; the worker starts on the owner's host and its result returns through `ym goal report`. A worker asks its manager to send the step. Only a login that needs the owner's own browser stays a chore.
+A step that needs credentials or tools only the owner's host has, such as the owner's cloud logins, keychain or warehouse access, goes to the owner's host instead of a chore. A manager or chief runs `ym new --host owner --repo <repo> "<narrow prompt>"`; the worker starts on the owner's host and its result returns through `ym goal report`. A worker asks its manager, and a manager its chief, to send the step. Only a login that needs the owner's own browser stays a chore.
 
 ## Waiting on the go-ahead is an item
 
@@ -71,7 +71,7 @@ An ask that climbed to the owner past a manager or chief that was stuck or retir
 
 `ym item add` prints the id on stdout and, when a manager or chief owns the answer, says so on stderr. The TUI's `I` view shows who each item waits on.
 
-When only the owner can answer, file the item with `--to owner`. For an existing item, run `ym item escalate '<#key>'` instead of creating a copy or answering it with a referral. It preserves the item's id, source, evidence and history. To correct a request already refiled that way, use `ym item consolidate <copy> <original> --why "<reason>"`: it reopens the original for the owner, combines evidence and preparation, and dismisses the copy while retaining both histories. If the item lacks its recommendation or decision options, use `ym item prepare` before escalating. A chat message saying the owner needs to act does not change the item's recipient.
+Asks climb; nothing skips your manager or chief. For an ask you hold and cannot settle, run `ym item escalate '<#key>'` instead of creating a copy or answering it with a referral: it goes to the chief above you, or the owner when no chief is, and preserves the item's id, source, evidence and history. A chief resolves what reaches it (decides, does the step on its host, or starts a worker with `ym new --host owner`) and escalates only what needs the owner's own hands or judgment: a login in the owner's browser, a payment, or a call only the owner can make. `--to owner` on `ym item add` marks such an ask; it still climbs. To correct a request already refiled that way, use `ym item consolidate <copy> <original> --why "<reason>"`: it reopens the original for the owner, combines evidence and preparation, and dismisses the copy while retaining both histories. If the item lacks its recommendation or decision options, use `ym item prepare` before escalating. A chat message saying the owner needs to act does not change the item's recipient.
 
 Request a document review explicitly:
 

@@ -2,11 +2,25 @@ package core
 
 import "fmt"
 
-func (c *Core) Escalate(ref string) (Item, error) {
-	if it, _, remote, err := c.remoteItem(ref, "escalate"); remote {
+// Escalate hands an open ask one step up, from the manager or chief holding it to the chief above; the owner only when none is.
+func (c *Core) Escalate(ref string) (Item, error) { return c.escalate(ref, false) }
+
+// EscalateToOwner hands an open ask straight to the owner, for the owner's own escalation.
+func (c *Core) EscalateToOwner(ref string) (Item, error) { return c.escalate(ref, true) }
+
+func (c *Core) escalate(ref string, owner bool) (Item, error) {
+	args := []string{"escalate"}
+	if owner {
+		args = append(args, "--owner")
+	}
+	if it, _, remote, err := c.remoteItem(ref, args...); remote {
 		return it, err
 	}
 	original, err := c.Store.Item(ref)
+	if err != nil {
+		return original, err
+	}
+	o, err := c.LoadOrg()
 	if err != nil {
 		return original, err
 	}
@@ -22,20 +36,38 @@ func (c *Core) Escalate(ref string) (Item, error) {
 	if it.State != ItemOpen {
 		return it, fmt.Errorf("item %s is %s; only an open ask can be escalated", it.ID, it.State)
 	}
-	if err := ready(it); err != nil {
-		return it, fmt.Errorf("prepare %s with ym item prepare before escalating: %w", it.Key(), err)
+	up := Owner
+	if m, ok := o.Managers[it.Recipient]; ok && !owner {
+		up = o.Above(m.ParentID)
 	}
-	if it.Recipient == Owner {
-		return it, nil
+	if up == Owner {
+		if err := ready(it); err != nil {
+			return it, fmt.Errorf("prepare %s with ym item prepare before escalating: %w", it.Key(), err)
+		}
+		if it.Recipient == Owner {
+			return it, nil
+		}
 	}
-	if _, err := tx.Exec(`UPDATE ym_items SET recipient = '', preparer = '' WHERE seq = ?`, it.Seq); err != nil {
+	if _, err := tx.Exec(`UPDATE ym_items SET recipient = ?, preparer = '' WHERE seq = ?`, up, it.Seq); err != nil {
 		return it, err
 	}
-	if err := addEvent(tx, it.Key(), ItemOpen, ItemOpen, "escalated to owner from "+c.RefName(it.Recipient)); err != nil {
+	to := "owner"
+	if up != Owner {
+		to = c.RefName(up)
+	}
+	if err := addEvent(tx, it.Key(), ItemOpen, ItemOpen, "escalated to "+to+" from "+c.RefName(it.Recipient)); err != nil {
 		return it, err
 	}
 	if err := tx.Commit(); err != nil {
 		return it, err
 	}
-	return c.Store.Item(it.Key())
+	escalated, err := c.Store.Item(it.Key())
+	if err != nil || up == Owner {
+		return escalated, err
+	}
+	b, err := c.Board()
+	if err != nil {
+		return escalated, err
+	}
+	return escalated, c.askManager(b, o, escalated)
 }

@@ -272,12 +272,7 @@ func itemCreateCmd(with func(runFunc) func(*cobra.Command, []string) error, revi
 				label, effect, _ := strings.Cut(o, "=")
 				it.Options = append(it.Options, core.Option{Label: strings.TrimSpace(label), Effect: strings.TrimSpace(effect)})
 			}
-			var added core.Item
-			if to == "owner" {
-				added, err = e.core.AddOwnerItem(it)
-			} else {
-				added, err = e.core.AddItem(it)
-			}
+			added, err := e.core.AddItem(it)
 			if err != nil {
 				return err
 			}
@@ -293,7 +288,7 @@ func itemCreateCmd(with func(runFunc) func(*cobra.Command, []string) error, revi
 		}),
 	}
 	cmd.Flags().StringVar(&it.Action, "action", "", "chat when the owner must act in the originating conversation")
-	cmd.Flags().StringVar(&to, "to", "", "owner for an explicit owner request; omitted follows manager routing")
+	cmd.Flags().StringVar(&to, "to", "", "owner marks an ask only the owner can settle; it still climbs through your manager and chiefs, and the top one escalates it")
 	if review {
 		cmd.Use, cmd.Short, cmd.Args = "review <document>", "Request the owner's review of a document link or path; keeps one durable item until answered or dismissed", cobra.ExactArgs(1)
 	} else {
@@ -318,7 +313,8 @@ func itemCreateCmd(with func(runFunc) func(*cobra.Command, []string) error, revi
 }
 
 func itemEscalateCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
-	return &cobra.Command{Use: "escalate <id>", Short: "Send an existing prepared open item to the owner, keeping its id, source and history", Args: cobra.ExactArgs(1), RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+	var owner bool
+	cmd := &cobra.Command{Use: "escalate <id>", Short: "Send an open item one step up, to the chief above its manager, or to the owner when no chief is above; keeps its id, source and history", Args: cobra.ExactArgs(1), RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
 		b, err := e.core.Board()
 		if err != nil {
 			return err
@@ -327,13 +323,24 @@ func itemEscalateCmd(with func(runFunc) func(*cobra.Command, []string) error) *c
 		if err != nil {
 			return err
 		}
-		it, err := e.core.Escalate(key)
+		escalate := e.core.Escalate
+		if owner {
+			escalate = e.core.EscalateToOwner
+		}
+		it, err := escalate(key)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s owner escalation requested\n", it.ID)
+		to := "the owner"
+		if it.Recipient != core.Owner {
+			to = e.core.RefName(it.Recipient)
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s escalated to %s\n", it.ID, to)
 		return nil
 	})}
+	cmd.Flags().BoolVar(&owner, "owner", false, "straight to the owner, for the owner's own escalation")
+	cmd.Flags().MarkHidden("owner")
+	return cmd
 }
 
 func itemPrepareCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {

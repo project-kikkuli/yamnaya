@@ -1315,8 +1315,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			key := r.item.Key()
 			return m, m.do(func() (string, error) {
-				it, err := m.core.Escalate(key)
-				return it.ID + " owner escalation requested", err
+				it, err := m.core.EscalateToOwner(key)
+				return it.ID + " escalated to the owner", err
 			})
 		}
 		if p := m.projectOf(r); p != nil {

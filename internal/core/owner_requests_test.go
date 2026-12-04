@@ -177,3 +177,41 @@ func TestExitedManagedSessionsKeepTheirOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestEscalationClimbsToTheChiefBeforeTheOwner(t *testing.T) {
+	w := newOrgWorld(t)
+	_, manager := w.goal(t, "land the platform", "/repo/platform")
+	chief := w.chief(t, "platform", manager.ID)
+	w.spawn("writer", manager.Session)
+	it := w.ask(t, "writer", "needs the owner's cloud login?")
+	steps := []struct{ holder, wantTo, history string }{
+		{manager.ID, chief.ID, "escalated to chief platform"},
+		{chief.ID, Owner, "escalated to owner"},
+	}
+	for _, step := range steps {
+		if slices.ContainsFunc(ownerItems(w.board(t)), func(i Item) bool { return i.Seq == it.Seq }) {
+			t.Fatalf("ask reached the owner while %s held it", step.holder)
+		}
+		got, err := w.core.Escalate(it.Key())
+		if err != nil || got.Recipient != step.wantTo || got.ID != it.ID {
+			t.Fatalf("escalation from %s: %+v, %v", step.holder, got, err)
+		}
+		if h := got.History[len(got.History)-1].Text; !strings.Contains(h, step.history) {
+			t.Fatalf("history %q, want %q", h, step.history)
+		}
+	}
+	if !slices.ContainsFunc(ownerItems(w.board(t)), func(i Item) bool { return i.Seq == it.Seq }) {
+		t.Fatal("the chief's escalation did not reach the owner")
+	}
+}
+
+func TestOwnersOwnEscalationSkipsTheChain(t *testing.T) {
+	w := newOrgWorld(t)
+	_, manager := w.goal(t, "land the platform", "/repo/platform")
+	w.chief(t, "platform", manager.ID)
+	w.spawn("writer", manager.Session)
+	it := w.ask(t, "writer", "approve?")
+	if got, err := w.core.EscalateToOwner(it.Key()); err != nil || got.Recipient != Owner {
+		t.Fatalf("owner escalation: %+v, %v", got, err)
+	}
+}

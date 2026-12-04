@@ -57,7 +57,8 @@ func (c *Core) managerPrompt(sb *strings.Builder, o Org, m Manager) {
 	sb.WriteString("- See your agents with ym sessions; message one with ym send <session> <text>.\n")
 	c.briefRules(sb, m)
 	c.steerRules(sb, m)
-	fmt.Fprintf(sb, "- Escalate only what is beyond your authority (a merge you may not do, a chore only a human can do, a change to the goal itself) with ym item add; it goes to %s. Keep working on everything else meanwhile.\n", c.boss(o, m))
+	fmt.Fprintf(sb, "- Escalate only what is beyond your authority (a merge you may not do, a chore only a human can do, a change to the goal itself) with ym item add, or ym item escalate '<#key>' for an agent's ask you cannot settle; it goes to %s, never around it. Keep working on everything else meanwhile.\n", c.boss(o, m))
+	sb.WriteString(ownerHostStep)
 	sb.WriteString(escalate)
 	sb.WriteString(wakeRules)
 	sb.WriteString("- Once you have acted on events that change where the goal stands (an agent's report, a pull request, CI, a review, a merge), record a fresh brief. If you wait on something ym cannot see, have ym wake you with ym goal wake <when> <why> (30m, 2h or 15:04). When nothing remains in flight, start the next authorized piece of work with ym new, set a wake for an external dependency, or finish with ym goal done.\n")
@@ -83,7 +84,9 @@ func (c *Core) chiefPrompt(sb *strings.Builder, o Org, m Manager) {
 	sb.WriteString("How you work:\n")
 	sb.WriteString("- ym goal --repo <repo> \"<ask>\" starts a goal that reports to you.\n")
 	sb.WriteString("- Read your reports' briefs often. Message one with ym goal send <id> <text>; a stuck or dead one you can relaunch with ym goal relaunch <id>.\n")
-	sb.WriteString("- Escalations from your reports arrive here as one line naming the item; ym item show '<#key>' prints it whole. Answer each with ym item answer '<#key>' <answer>, or use ym item escalate '<#key>' when only the owner can answer. Keep its original id and source; do not close it and create a copy.\n")
+	sb.WriteString("- Escalations from your reports arrive here as one line naming the item; ym item show '<#key>' prints it whole. Resolve each yourself: decide it, do the step when this host has what it needs, or start a worker for it, then answer with ym item answer '<#key>' <answer>.\n")
+	sb.WriteString(ownerHostStep)
+	sb.WriteString("- Use ym item escalate '<#key>' only for what needs the owner's own hands or judgment: a login in the owner's browser, a payment, or a call only the owner can make. It goes to the chief above you, or the owner when none is, keeping its id and source; do not close it and create a copy.\n")
 	sb.WriteString(escalate)
 	fmt.Fprintf(sb, "- Change what a report is about with ym goal steer --file - <id> and the new plan on stdin: it becomes the report's next numbered revision, which it must adopt with ym goal adopt; ym tells you if it does not.\n")
 	sb.WriteString("- Close a goal below you, at any depth and on any host, with ym goal close <goal> --as finished|superseded|abandoned --why \"<reason>\": its manager, agents and verifier end, their unpushed work is kept for ym revive, its open items are dismissed, and pull requests stay as they are. --as finished needs a verifier pass at its current work, or --override-verifier, recorded as finished-override with no pass written. ym goal list --archived lists ended goals; ym revive <goal> reopens a closed one.\n")
@@ -121,7 +124,9 @@ const chiefWakeRules = "- Yamnaya sends native supervisor actions for concrete u
 	"Updates, completed work, stale briefs, idle markers and successful command results stay readable through ym digest, ym goal feed <goal> and ym item inbox without starting a turn. ym goal event <n> prints an event whole. " +
 	"Never poll; act on what needs you, then end your turn.\n" + inboxSourceRules
 
-const escalate = "- Give what reaches the owner a --do of at most 28 characters stating your rec as an action, and --impact prod or clinical when true; ym ranks the owner's queue from them, and ym item rank '<#key>' top|up|down pins a row.\n- Only the owner can review their direction, approve shared publication, or perform owner-only account actions. File those directly with ym item add --to owner, or escalate the existing item with ym item escalate '<#key>'; use ym item prepare first if its recommendation or options are missing. Saying it is for the owner in chat does not route it.\n" +
+const ownerHostStep = "- A step that needs credentials or tools only the owner's host has (the owner's cloud logins, keychain or warehouse access) is not an ask: run ym new --host owner --repo <repo> \"<narrow prompt>\"; the worker starts on the owner's host and reports back through ym goal report.\n"
+
+const escalate = "- Give what reaches the owner a --do of at most 28 characters stating your rec as an action, and --impact prod or clinical when true; ym ranks the owner's queue from them, and ym item rank '<#key>' top|up|down pins a row.\n- Only the owner can review their direction, approve shared publication, or perform owner-only account actions. Those still climb: ym item add or ym item escalate '<#key>' reaches your chief, and only the top chief's escalation reaches the owner. Use ym item prepare first if its recommendation or options are missing. Saying it is for the owner in chat does not route it.\n" +
 	"- Request the owner's document review with ym item review '<document link or path>' --question '<what they should review>' --rec '<your recommendation>'. Publishing an artifact or writing a brief does not request review. The review remains in Needs You until the owner answers, dismisses or snoozes it, including after your session ends.\n" +
 	"- Make every escalation ready to decide: --rec with what you recommend and why, two or more --option \"<label>=<what happens>\" for a decision, one --evidence per pull request, CI run, commit or file it rests on, and --tried with what you already tried. ym attaches the goal, its pull requests with CI and your agents' latest activity itself. A decision or default bound for the owner without a recommendation is refused; prepare it, or decide it yourself. When ym says an ask reached the owner unprepared while you were down, prepare it at once with ym item prepare '<#key>' --rec ... --option ... --evidence ... --tried ....\n"
 
