@@ -113,7 +113,7 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 			}
 			continue
 		}
-		if m, _ := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); m.ID != "" && m.Session != s.Key() {
+		if m, ok := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); ok && m.Session != s.Key() {
 			agents[m.ID] = append(agents[m.ID], s)
 		}
 	}
