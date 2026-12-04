@@ -11,6 +11,9 @@ func TestOnlySessionsTheOwnerStartedCountAsTheOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, mgr := w.goal(t, "ship it", "/repo/august")
+	_, movedMgr := w.goal(t, "move it", "/repo/august")
+	w.stop(movedMgr.Session)
+	w.launches.launched = append(w.launches.launched, Launched{Session: movedMgr.Session, State: "landed", MovedTo: "box"})
 	w.spawn("mine", "")
 	w.spawn("owner-host-worker", RemoteKey("box", "box-mgr"))
 	live := func(id, parent, project string) Live {
@@ -19,6 +22,7 @@ func TestOnlySessionsTheOwnerStartedCountAsTheOwners(t *testing.T) {
 	w.core.Remotes, w.core.ShowRemotes = &fakeRemotes{boards: []RemoteBoard{
 		{Host: "box", Self: "box", Sessions: []Live{
 			live("box-mgr", "", "box-mgr"),
+			live(movedMgr.Session, "", movedMgr.Session),
 			live("of-local-mgr", RemoteKey("a", mgr.Session), RemoteKey("a", mgr.Session)),
 			live("of-ended-goal", "box-mgr", "box-mgr"),
 			live("of-far-mgr", RemoteKey("far", "far-mgr"), RemoteKey("far", "far-mgr")),

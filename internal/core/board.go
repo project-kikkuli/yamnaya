@@ -711,6 +711,7 @@ func (c *Core) Board() (Board, error) {
 	}
 	if c.ShowRemotes {
 		b.remoteStanding = c.mergeRemoteOrg(&b.Org, b.Remotes, feeds)
+		b.followMoves()
 		if err := c.settleParents(b.Org); err != nil {
 			return b, err
 		}
@@ -1234,4 +1235,20 @@ func needs(b Board) (live, later []Need) {
 	}
 	rank(live, b.At)
 	return live, later
+}
+
+// followMoves names each session ym move sent to another host by where it runs now too, so its manager and spawner keep it.
+func (b *Board) followMoves() {
+	for _, l := range b.Launched {
+		if l.MovedTo == "" || l.Session == "" {
+			continue
+		}
+		there := RemoteKey(l.MovedTo, l.Session)
+		if id, ok := b.Org.Sessions[l.Session]; ok && b.Org.Sessions[there] == "" {
+			b.Org.Sessions[there] = id
+		}
+		if p, ok := b.parents[l.Session]; ok && b.parents[there] == "" {
+			b.parents[there] = p
+		}
+	}
 }
