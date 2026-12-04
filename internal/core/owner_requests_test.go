@@ -185,7 +185,7 @@ func TestEscalationClimbsToTheChiefBeforeTheOwner(t *testing.T) {
 	w.spawn("writer", manager.Session)
 	it := w.ask(t, "writer", "needs the owner's cloud login?")
 	steps := []struct{ holder, wantTo, history string }{
-		{manager.ID, chief.ID, "escalated to chief platform"},
+		{manager.ID, chief.ID, "escalated to platform from"},
 		{chief.ID, Owner, "escalated to owner"},
 	}
 	for _, step := range steps {
