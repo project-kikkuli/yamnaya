@@ -143,8 +143,12 @@ func (m Model) prepareView() viewPage {
 		height = max(12, m.height-m.height/4)
 	}
 	room := max(1, height-len(foot))
-	if (m.mode == modeConfirm || m.mode == modeHelp || m.mode == modeScreen || m.mode == modeAgent && (len(m.rows()) == 0 || m.agentPaging)) && len(lines) > room && room > top {
-		start := min(m.scrollY, len(lines)-room)
+	limit := max(0, len(lines)-room)
+	if (m.mode == modeConfirm || m.mode == modeHelp || m.mode == modeScreen || m.detailPage() && m.textPaging || m.mode == modeAgent && len(m.rows()) == 0) && len(lines) > room {
+		if room <= top+1 {
+			top = 0
+		}
+		start := min(m.scrollY, limit)
 		lines = append(lines[:top:top], lines[top+start:min(len(lines), start+room)]...)
 	} else if len(lines) > room {
 		lines = m.scroll(lines, room, top)
@@ -160,7 +164,7 @@ func (m Model) prepareView() viewPage {
 	for i := range lines {
 		lines[i].text = ansi.Truncate(lines[i].text, max(1, bodyModel.width), "…")
 	}
-	return viewPage{lines: lines}
+	return viewPage{lines: lines, scrollLimit: limit}
 }
 
 func (m Model) scroll(lines []viewLine, room, top int) []viewLine {
@@ -449,7 +453,11 @@ func (m Model) hints() string {
 	case modeItems:
 		return "↑↓ move · enter expand · r reply · e escalate to you · J consolidate copy · V review document · g go ahead · a accept rec · l later · u unsnooze · x dismiss · esc back"
 	case modeWhy:
-		return "↑↓ section · ← collapse/parent · → expand/child · enter back · r reply · e escalate to you · J consolidate copy · V review document · g go ahead · a accept rec · l later · x dismiss · u unsnooze · o go to its session · O beside · y copy · esc back"
+		move := "↑↓ scroll"
+		if len(m.whySections()) > 0 {
+			move = "↑↓ section · ←→ fold"
+		}
+		return joinHints(move, "pgup pgdn page · r reply · o session · y copy · esc back")
 	case modePick:
 		if m.moveHosts != nil {
 			return "↑↓ choose host · enter move there · esc cancel"
@@ -462,13 +470,13 @@ func (m Model) hints() string {
 	case modeDetail:
 		return joinHints(controls, "↑↓ move · ← collapse/parent · → expand/child · < > top/bottom · enter open · o go to session · r reply · g go · x dismiss · esc back · ? more")
 	case modeSession:
-		return joinHints(controls, "↑↓ move · ← collapse/parent · → expand/child · < > top/bottom · enter open agent or item · o go to session · r reply · esc back · ? more")
+		return joinHints(controls, "↑↓ move · pgup pgdn scroll · ← collapse/parent · → expand/child · < > top/bottom · enter open agent or item · o go to session · r reply · esc back · ? more")
 	case modeAgent:
-		return joinHints(controls, "↑↓ section · ← collapse/parent · → expand/child · space/b page · < > top/bottom · o go to its session · O beside · esc back")
+		return joinHints(controls, "↑↓ section · pgup pgdn scroll · ← collapse/parent · → expand/child · space/b page · < > top/bottom · o go to its session · O beside · esc back")
 	case modeGoal:
-		return joinHints(controls, "↑↓ move · ← collapse/parent · → expand/child · enter open session · o go to session · r reply · b brief · c chief · S steer plan · R relaunch · esc back · ? more")
+		return joinHints(controls, "↑↓ move · pgup pgdn scroll · ← collapse/parent · → expand/child · enter open session · o go to session · r reply · b brief · c chief · S steer plan · R relaunch · esc back · ? more")
 	case modeChief:
-		return "↑↓ move · ← collapse/parent · → expand/child · < > top/bottom · enter open · r reply · b brief · c chief · S steer plan · R relaunch · esc back · ? more"
+		return "↑↓ move · pgup pgdn scroll · ← collapse/parent · → expand/child · < > top/bottom · enter open · r reply · b brief · c chief · S steer plan · R relaunch · esc back · ? more"
 	}
 	return boardHints
 }
@@ -1040,7 +1048,7 @@ func (m Model) field(b interface{ WriteString(string) (int, error) }, label, val
 	if strings.TrimSpace(value) == "" {
 		return
 	}
-	width := max(20, m.width-14)
+	width := max(1, m.width-14)
 	lines := strings.Split(ansi.Wrap(value, width, " "), "\n")
 	for i, l := range lines {
 		if i == 0 {
@@ -1091,14 +1099,14 @@ func (m Model) sessionView() viewPage {
 	m.field(&b, "cwd", s.Cwd)
 	m.field(&b, "model", s.Model)
 	m.field(&b, "spend", m.spend(*s))
-	m.field(&b, "task", clip(s.Task, 4))
+	m.field(&b, "task", s.Task)
 	if s.Ask != s.Task {
-		m.field(&b, "latest ask", clip(s.Ask, 4))
+		m.field(&b, "latest ask", s.Ask)
 	}
 	if s.Doing.Tool != "" {
 		m.field(&b, "doing now", s.Doing.String()+"  "+age(m.board.At, s.Doing.At))
 	}
-	m.field(&b, "last reply", clip(s.Result, 6))
+	m.field(&b, "last reply", s.Result)
 	b.WriteString(m.treePage().String())
 	return b
 }

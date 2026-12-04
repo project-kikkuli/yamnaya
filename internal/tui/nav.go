@@ -29,9 +29,9 @@ func (m *Model) move(key string) {
 	if m.mode == modeAgent {
 		switch key {
 		case "<", "home":
-			m.scrollY, m.cursor, m.agentPaging = 0, 0, true
+			m.scrollY, m.cursor, m.textPaging = 0, 0, true
 		case ">", "end":
-			m.agentPaging = true
+			m.textPaging = true
 			m.scrollBy(1 << 30)
 		}
 		return
@@ -118,4 +118,12 @@ func (m Model) reply(r row) (tea.Model, tea.Cmd) {
 	m.startInput(inSend, sessionKey(*s), "", "", false)
 	m.inLabel = titleOf(*s)
 	return m, nil
+}
+
+func (m Model) detailPage() bool {
+	switch m.mode {
+	case modeWhy, modeSession, modeAgent, modeGoal, modeChief:
+		return true
+	}
+	return false
 }

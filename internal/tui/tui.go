@@ -144,25 +144,25 @@ type Model struct {
 	// bcast are the sessions the broadcast being typed reaches.
 	bcast []string
 	// swPick are the sessions the login being typed moves.
-	swPick      []core.Live
-	openURL     func(string) error
-	page        *viewPage
-	core        *core.Core
-	host        string
-	board       core.Board
-	nicks       map[string]string
-	loaded      bool
-	err         error
-	mode        mode
-	back        mode
-	cursor      int
-	stack       []frame
-	repo        string
-	detail      string
-	sess        string
-	agent       string
-	scrollY     int
-	agentPaging bool
+	swPick     []core.Live
+	openURL    func(string) error
+	page       *viewPage
+	core       *core.Core
+	host       string
+	board      core.Board
+	nicks      map[string]string
+	loaded     bool
+	err        error
+	mode       mode
+	back       mode
+	cursor     int
+	stack      []frame
+	repo       string
+	detail     string
+	sess       string
+	agent      string
+	scrollY    int
+	textPaging bool
 	// helpQ is the help search; helpTyping while its prompt is open; helpAt the 1-based match n and N last jumped to, 0 for none.
 	helpQ      string
 	helpTyping bool
@@ -1000,7 +1000,25 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case modeWhy:
 		switch k.String() {
+		case "pgdown", "space", "f", "pgup", "b":
+			n := m.height / 2
+			if k.String() == "pgup" || k.String() == "b" {
+				n = -n
+			}
+			m.textPaging = true
+			m.scrollBy(n)
+			return m, nil
 		case "left", "right", "up", "down", "j", "k":
+			if len(m.whySections()) == 0 && k.String() != "left" && k.String() != "right" {
+				n := 1
+				if k.String() == "up" || k.String() == "k" {
+					n = -1
+				}
+				m.textPaging = true
+				m.scrollBy(n)
+				return m, nil
+			}
+			m.textPaging, m.scrollY = false, 0
 			context := m
 			context.cursor = m.whyAt
 			context.filter = ""
@@ -1088,7 +1106,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "up", "k":
 		if m.mode == modeAgent && len(m.rows()) > 0 {
-			m.agentPaging = false
+			m.textPaging = false
 			m.scrollY = 0
 		}
 		if m.mode == modeAgent && len(m.rows()) == 0 {
@@ -1099,7 +1117,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "down", "j":
 		if m.mode == modeAgent && len(m.rows()) > 0 {
-			m.agentPaging = false
+			m.textPaging = false
 			m.scrollY = 0
 		}
 		if m.mode == modeAgent && len(m.rows()) == 0 {
@@ -1112,14 +1130,14 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.move(k.String())
 		return m, nil
 	case "pgup", "b":
-		if m.mode == modeAgent {
-			m.agentPaging = true
-			m.scrollY = max(0, m.scrollY-m.height/2)
+		if m.detailPage() {
+			m.textPaging = true
+			m.scrollBy(-m.height / 2)
 		}
 		return m, nil
 	case "pgdown", "space", "f":
-		if m.mode == modeAgent {
-			m.agentPaging = true
+		if m.detailPage() {
+			m.textPaging = true
 			m.scrollBy(m.height / 2)
 		}
 		return m, nil
@@ -1509,10 +1527,9 @@ func phaseText(p core.Phases) string {
 	return "phases: " + strings.Join(parts, ", ")
 }
 
-// scrollBy moves the agent view by n lines, stopping where its last line reaches the bottom.
+// scrollBy keeps the expanded page within its visible text.
 func (m *Model) scrollBy(n int) {
-	total := strings.Count(m.agentView().String(), "\n")
-	m.scrollY = max(0, min(m.scrollY+n, total-m.height/2))
+	m.scrollY = max(0, min(m.scrollY+n, m.prepareView().scrollLimit))
 }
 
 // revive resumes a launched session whose agent exited.
@@ -1576,8 +1593,8 @@ func lastExited(p *core.Project) (core.Dormant, bool) {
 // push enters a deeper level, remembering where esc returns to.
 func (m *Model) push(to mode) {
 	r, _ := m.selected()
-	m.stack = append(m.stack, frame{key: rowKey(r), mode: m.mode, cursor: m.cursor, detail: m.detail, sess: m.sess, agent: m.agent, repo: m.repo, goal: m.goal, chief: m.chief, scroll: m.scrollY, paging: m.agentPaging})
-	m.mode, m.cursor, m.agentPaging = to, 0, false
+	m.stack = append(m.stack, frame{key: rowKey(r), mode: m.mode, cursor: m.cursor, detail: m.detail, sess: m.sess, agent: m.agent, repo: m.repo, goal: m.goal, chief: m.chief, scroll: m.scrollY, paging: m.textPaging})
+	m.mode, m.cursor, m.textPaging, m.scrollY = to, 0, false, 0
 }
 
 func (m *Model) pop() {
@@ -1585,13 +1602,13 @@ func (m *Model) pop() {
 	m.stack = m.stack[:len(m.stack)-1]
 	m.mode, m.cursor = f.mode, f.cursor
 	m.detail, m.sess, m.agent, m.repo, m.goal, m.chief = f.detail, f.sess, f.agent, f.repo, f.goal, f.chief
-	m.scrollY, m.agentPaging = f.scroll, f.paging
+	m.scrollY, m.textPaging = f.scroll, f.paging
 	m.follow(f.key, nil, nil)
 }
 
 // expand shows an item in full; its keys act on it there.
 func (m Model) expand(id string) (tea.Model, tea.Cmd) {
-	m.whyAt = 0
+	m.whyAt, m.scrollY, m.textPaging = 0, 0, false
 	if _, _, remote := m.core.RemoteRef(id); remote {
 		for _, it := range m.remoteItems() {
 			if it.Key() == id {

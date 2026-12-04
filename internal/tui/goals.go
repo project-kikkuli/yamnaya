@@ -567,6 +567,9 @@ func (m Model) goalView() viewPage {
 	b.WriteString(fmt.Sprintf(" %s  %s  %s  %s\n", pal.bold.Render("GOAL "+g.Shown()), standStyle[n.Standing](n.Standing), filepath.Base(g.Repo), pal.dim.Render("moved "+age(m.board.At, g.LastMovedAt))))
 	b.WriteString(" " + ansi.Wrap(g.Ask, max(20, m.width-2), " ") + "\n")
 	m.field(&b, "manager", managerState(m.board, n))
+	if switching := nodeSwitch(m.board, n); switching != nil {
+		m.field(&b, "login", switching.String())
+	}
 	m.field(&b, "send attempt", observedTime(m.board.At, n.WakeAttemptedAt))
 	m.field(&b, "wake delivered", observedTime(m.board.At, n.WakeDeliveredAt))
 	m.field(&b, "acknowledged", observedTime(m.board.At, n.WakeAcknowledgedAt))
@@ -623,6 +626,9 @@ func (m Model) chiefView() viewPage {
 	b := viewPage{}
 	b.WriteString(fmt.Sprintf(" %s  %s\n", pal.bold.Render(strings.ToUpper(n.Manager.Role)+" "+n.Manager.Shown()), standStyle[n.Standing](n.Standing)))
 	m.field(&b, "session", managerState(m.board, n))
+	if switching := nodeSwitch(m.board, n); switching != nil {
+		m.field(&b, "login", switching.String())
+	}
 	m.field(&b, "plan", m.planField(n))
 	m.field(&b, "brief", briefMeta(m.board.At, n)+"  "+core.BriefURL(n.Manager.Ref())+pal.dim.Render("  b shows it, W opens the page with its reports' briefs"))
 	b.WriteString(m.treePage().String())

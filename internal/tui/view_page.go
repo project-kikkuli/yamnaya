@@ -3,8 +3,9 @@ package tui
 import "strings"
 
 type viewPage struct {
-	lines []viewLine
-	place string
+	lines       []viewLine
+	place       string
+	scrollLimit int
 }
 
 func (p *viewPage) WriteString(text string) (int, error) {

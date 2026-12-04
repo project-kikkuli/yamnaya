@@ -105,7 +105,7 @@ func (m *Model) firstContent() {
 func (m *Model) treeMove(key string) { m.treeMoveRows(key, m.rows()) }
 
 func (m *Model) treeMoveRows(key string, rows []row) {
-	m.scrollY, m.agentPaging = 0, false
+	m.scrollY, m.textPaging = 0, false
 	if m.cursor < 0 || m.cursor >= len(rows) {
 		return
 	}
