@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,87 @@ func TestConflictingReviewAndMergeAskRowsShowTheirReturnTarget(t *testing.T) {
 				t.Fatalf("target missing: %s", why)
 			}
 		})
+	}
+}
+
+type failedPRSender struct{ sends }
+
+func (*failedPRSender) Send(Live, string) (string, error) { return "", fmt.Errorf("delivery failed") }
+
+func TestReturningAPRTransfersOnlyTheCurrentConflictVersion(t *testing.T) {
+	for _, review := range []bool{false, true} {
+		for _, fails := range []bool{false, true} {
+			t.Run(fmt.Sprintf("review=%v failure=%v", review, fails), func(t *testing.T) {
+				w := newOrgWorld(t)
+				w.spawn("writer", "")
+				if fails {
+					w.core.Launches = &failedPRSender{}
+				}
+				st := readyStatus(w)
+				st.Merge.Mergeable = "CONFLICTING"
+				st.Merge.MergeState = "DIRTY"
+				if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+					t.Fatal(err)
+				}
+				if err := w.core.Store.savePROwner(askedPR, PROwner{Session: "writer"}); err != nil {
+					t.Fatal(err)
+				}
+				if review {
+					if err := w.core.Store.SyncReviews([]ReviewRequest{{URL: askedPR, Updated: "review-version"}}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := w.core.Store.SyncAuthored(map[string]string{askedPR: "fix"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b := w.board(t)
+				rows := rowsOf(b.Needs, askedPR)
+				if len(rows) != 1 {
+					t.Fatalf("conflict rows %+v", rows)
+				}
+				_, err := w.core.ReturnPR(b, rows[0], "")
+				if (err != nil) != fails {
+					t.Fatalf("delivery error %v", err)
+				}
+				left := rowsOf(w.board(t).Needs, askedPR)
+				if (len(left) > 0) != fails {
+					t.Fatalf("after delivery rows %+v", left)
+				}
+				st.Merge.Mergeable, st.Merge.MergeState = "MERGEABLE", "CLEAN"
+				if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+					t.Fatal(err)
+				}
+				ready := rowsOf(w.board(t).Needs, askedPR)
+				if len(ready) != 1 || ready[0].Conflicting() {
+					t.Fatalf("same-head ready row suppressed %+v", ready)
+				}
+			})
+		}
+	}
+}
+
+func TestReturningAHeldMergeAskLeavesItsItemOpen(t *testing.T) {
+	w := newOrgWorld(t)
+	it := askToMerge(t, w, nil)
+	st := readyStatus(w)
+	st.Merge.Mergeable = "CONFLICTING"
+	st.Merge.MergeState = "DIRTY"
+	if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.core.Store.savePROwner(askedPR, PROwner{Session: it.Session}); err != nil {
+		t.Fatal(err)
+	}
+	rows := rowsOf(w.board(t).Later, askedPR)
+	if len(rows) != 1 {
+		t.Fatalf("held ask %+v", rows)
+	}
+	if _, err := w.core.ReturnPR(w.board(t), rows[0], ""); err != nil {
+		t.Fatal(err)
+	}
+	current, err := w.core.Store.Item(it.Key())
+	if err != nil || current.State != ItemOpen {
+		t.Fatalf("item changed: %+v %v", current, err)
 	}
 }

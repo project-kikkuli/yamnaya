@@ -1,16 +1,23 @@
 package tui
 
 import (
-	"github.com/project-kikkuli/yamnaya/internal/core"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/project-kikkuli/yamnaya/internal/core"
 )
 
 func TestReplyKeyReturnsConflictsAndComposesOtherPRFeedback(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "custom feedback", true: "conflict repair"}[conflict], func(t *testing.T) {
 			l := &launches{}
-			m := New(&core.Core{Launches: l})
+			store, err := core.OpenStore(filepath.Join(t.TempDir(), "ym.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { store.Close() })
+			m := New(&core.Core{Launches: l, Store: store})
 			m.board.Sessions = []core.Live{{Session: core.Session{ID: "writer", Harness: "codex"}}}
 			st := core.PRStatus{State: "OPEN"}
 			if conflict {

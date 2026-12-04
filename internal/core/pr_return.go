@@ -126,6 +126,14 @@ func (c *Core) attachPROwners(b *Board, statuses map[string]PRStatus, managers m
 }
 
 func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
+	out, err := c.returnPR(b, n, text)
+	if err != nil {
+		return out, err
+	}
+	return out, c.Store.DismissQueue(n.Key())
+}
+
+func (c *Core) returnPR(b Board, n Need, text string) (string, error) {
 	p := n.PullRequest()
 	if p == nil {
 		return "", fmt.Errorf("no pull request selected")

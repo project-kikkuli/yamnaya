@@ -435,6 +435,12 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 			r.Additions, r.Deletions, r.Opened = st.Merge.Additions, st.Merge.Deletions, st.Merge.Opened
 		}
 		n := Need{Review: &r}
+		if st, ok := statuses[r.URL]; ok {
+			if prs := PRsIn(r.URL); len(prs) == 1 {
+				prs[0].Status = &st
+				n.HeldPR = &prs[0]
+			}
+		}
 		if !dismissed[n.Key()] {
 			extra = append(extra, n)
 		}
@@ -488,6 +494,13 @@ func (n Need) DismissKeys() []string {
 
 // Key names the row for dismissal; a new head or review update gives the same duty a new key.
 func (n Need) Key() string {
+	if n.Conflicting() {
+		if n.Review != nil {
+			return "review:" + n.Review.URL + "@" + n.Review.Updated + ":conflict"
+		}
+		p := n.PullRequest()
+		return "fix:" + p.URL + "@" + p.Status.Merge.OID
+	}
 	if n.Linear != nil {
 		return fmt.Sprintf("linear:%s@%d", n.Linear.ID, n.Linear.AttentionVersion)
 	}
