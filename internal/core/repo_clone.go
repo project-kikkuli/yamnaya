@@ -77,12 +77,33 @@ func (c *Core) ResolveOrClone(ref string, src RepoSource) (string, error) {
 	return dir, c.Store.PickRepo(dir, c.now())
 }
 
-// CloneRepo clones origin into dir.
+// CloneRepo clones origin into dir, over the protocol this host's gh sets for GitHub.
 func CloneRepo(origin, dir string) error {
+	out, _ := exec.Command("gh", "config", "get", "git_protocol", "-h", "github.com").Output()
+	origin = githubOver(origin, strings.TrimSpace(string(out)))
 	if out, err := exec.Command("git", "clone", "--quiet", origin, dir).CombinedOutput(); err != nil {
-		return fmt.Errorf("clone %s into %s: %w: %s", origin, dir, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("clone %s into %s: %w: %s", origin, dir, err, oneLine(string(out)))
 	}
 	return nil
+}
+
+// githubOver is origin, a GitHub repository's URL, over protocol, https or ssh; any other origin or protocol stays as it is.
+func githubOver(origin, protocol string) string {
+	path, ok := "", false
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/", "https://github.com/"} {
+		if rest, cut := strings.CutPrefix(origin, prefix); cut {
+			path, ok = strings.TrimSuffix(rest, ".git"), true
+		}
+	}
+	switch {
+	case !ok:
+		return origin
+	case protocol == "https":
+		return "https://github.com/" + path + ".git"
+	case protocol == "ssh":
+		return "git@github.com:" + path + ".git"
+	}
+	return origin
 }
 
 // sourced puts src's flags into args, a ym command that ends with -- and its one argument.

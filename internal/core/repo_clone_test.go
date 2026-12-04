@@ -71,3 +71,17 @@ func TestAHostLackingARepositoryWithNoOriginStillRefusesIt(t *testing.T) {
 		t.Fatalf("ResolveOrClone without an origin = %v; want no repository matches", err)
 	}
 }
+
+func TestAGitHubOriginIsClonedOverTheProtocolTheHostUses(t *testing.T) {
+	for _, tc := range []struct{ origin, protocol, want string }{
+		{"git@github.com:acme/tool.git", "https", "https://github.com/acme/tool.git"},
+		{"ssh://git@github.com/acme/tool", "https", "https://github.com/acme/tool.git"},
+		{"https://github.com/acme/tool.git", "ssh", "git@github.com:acme/tool.git"},
+		{"git@github.com:acme/tool.git", "", "git@github.com:acme/tool.git"},
+		{"git@gitlab.com:acme/tool.git", "https", "git@gitlab.com:acme/tool.git"},
+	} {
+		if got := githubOver(tc.origin, tc.protocol); got != tc.want {
+			t.Errorf("githubOver(%q, %q) = %q; want %q", tc.origin, tc.protocol, got, tc.want)
+		}
+	}
+}
