@@ -29,8 +29,8 @@ func (c *Core) answeringOrg(b Board, o Org) Org {
 	for id, m := range o.Managers {
 		_, _, remote := SplitRemote(m.Session)
 		starting := !m.LaunchedAt.IsZero() && c.now().Sub(m.LaunchedAt) < StartGrace && m.LastError == ""
-		if !remote && m.Host == "" && !b.Alive(m) && !starting {
-			m.Session = ""
+		if !remote && m.Host == "" && m.Session != "" && !b.Alive(m) && !starting {
+			m.Failures = stuckFailures
 		}
 		available.Managers[id] = m
 	}
