@@ -4,12 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"time"
 )
-
-func (s PRStatus) ConflictForOwner(now time.Time) bool {
-	return s.State == "OPEN" && now.Sub(s.Fetched) < prMergeFresh && s.Merge.Mergeable == "CONFLICTING" && s.OwnedPR()
-}
 
 type PROwner struct {
 	Session     string

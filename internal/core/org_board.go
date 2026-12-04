@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -369,11 +368,11 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 		m, managed := o.Managed(sessionOn(s.Remote, s.Key()), b.parents)
 		for _, pr := range s.AllPRs() {
 			st, ok := statuses[pr.URL]
-			if seen[pr.URL] || !ok || (!st.ReadyForOwner(b.At) && !st.ConflictForOwner(b.At)) || !st.OwnedPR() {
+			if seen[pr.URL] || !ok || !st.ReadyForOwner(b.At) || !st.OwnedPR() {
 				continue
 			}
 			seen[pr.URL] = true
-			if canMerge(prRepoName(pr)) && managed && st.Merge.Mergeable != "CONFLICTING" {
+			if canMerge(prRepoName(pr)) && managed {
 				continue
 			}
 			pr.Status = &st
@@ -410,12 +409,12 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	for _, url := range urls {
 		st, ok := statuses[url]
 		found := PRsIn(url)
-		if seen[url] || !ok || len(found) != 1 || (!st.ReadyForOwner(b.At) && !st.ConflictForOwner(b.At)) || !st.OwnedPR() {
+		if seen[url] || !ok || len(found) != 1 || !st.ReadyForOwner(b.At) || !st.OwnedPR() {
 			continue
 		}
 		seen[url] = true
 		pr, manager := found[0], managers[url]
-		if manager != "" && canMerge(prRepoName(pr)) && st.Merge.Mergeable != "CONFLICTING" {
+		if manager != "" && canMerge(prRepoName(pr)) {
 			continue
 		}
 		if st.Title == "" {
@@ -433,6 +432,9 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	}
 	for _, r := range reviews {
 		if st, ok := statuses[r.URL]; ok {
+			if st.State == "OPEN" && st.Merge.Mergeable == "CONFLICTING" {
+				continue
+			}
 			r.Additions, r.Deletions, r.Opened = st.Merge.Additions, st.Merge.Deletions, st.Merge.Opened
 		}
 		n := Need{Review: &r}
@@ -480,7 +482,6 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	if err := c.attachPROwners(b, statuses, managers); err != nil {
 		return err
 	}
-	b.Needs = slices.DeleteFunc(b.Needs, func(n Need) bool { return n.PR != nil && n.PROwner == nil && n.Conflicting() })
 	return nil
 }
 

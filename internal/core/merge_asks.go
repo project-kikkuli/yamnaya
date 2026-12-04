@@ -105,6 +105,10 @@ func foldMergeAsks(live, later []Need, statuses map[string]PRStatus, b *Board) (
 			n.HeldPR, n.Held = &pr, "not read yet"
 			laterOut = append(laterOut, n)
 		case st.State == "MERGED":
+		case st.State == "OPEN" && st.Merge.Mergeable == "CONFLICTING":
+			pr.Status = &st
+			n.HeldPR, n.Held = &pr, "conflict"
+			laterOut = append(laterOut, n)
 		case st.State == "OPEN" && st.Foreign():
 			pr.Status = &st
 			n.HeldPR = &pr

@@ -52,6 +52,8 @@ func TestAnAskToMergeIsThatPullRequestsRowWhateverItsState(t *testing.T) {
 		{name: "ready and requiring no review gets a row of its own", status: func(s *PRStatus) { s.Review = "" }, verb: "mrg", live: true, checkMark: true, itemStillOpen: true},
 		{name: "wanting a review waits in later", status: func(s *PRStatus) { s.Review = "REVIEW_REQUIRED"; s.Merge.MergeState = "BLOCKED" }, verb: "mrg", later: "needs review", itemStillOpen: true},
 		{name: "blocked waits in later", status: func(s *PRStatus) { s.Merge.MergeState = "BLOCKED" }, verb: "mrg", later: "blocked", itemStillOpen: true},
+		{name: "conflict waits in later", status: func(s *PRStatus) { s.Merge.Mergeable = "CONFLICTING" }, verb: "fix", later: "conflict", itemStillOpen: true},
+		{name: "teammate conflict waits in later", status: func(s *PRStatus) { s.Merge.Author = "teammate"; s.Merge.Mergeable = "CONFLICTING" }, verb: "fix", later: "conflict", itemStillOpen: true},
 		{name: "failing waits in later", status: func(s *PRStatus) { s.Failed = 1 }, verb: "mrg", later: "CI failing", itemStillOpen: true},
 		{name: "read too long ago waits in later", status: func(s *PRStatus) { s.Fetched = s.Fetched.Add(-2 * time.Hour) }, verb: "mrg", later: "read stale", itemStillOpen: true},
 		{name: "closed unmerged waits in later", status: func(s *PRStatus) { s.State = "CLOSED" }, verb: "mrg", later: "closed", itemStillOpen: true},

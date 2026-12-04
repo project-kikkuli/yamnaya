@@ -589,3 +589,52 @@ func TestRepeatedIdleRepliesDoNotManufactureWorkAndAgentReportsDispatchOnce(t *t
 		t.Fatalf("readable report status lost: %v", kinds(events))
 	}
 }
+
+func TestPRConflictsStayWithTheGoalManager(t *testing.T) {
+	for _, creatorGone := range []bool{false, true} {
+		t.Run(fmt.Sprintf("creator exited=%v", creatorGone), func(t *testing.T) {
+			w := newOrgWorld(t)
+			w.core.Pace = nil
+			g, m := w.goal(t, "ship fix", "/repo/widgets")
+			w.spawn("creator", m.Session)
+			st := readyStatus(w)
+			st.Merge.Mergeable, st.Merge.MergeState = "CONFLICTING", "DIRTY"
+			if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.core.Store.SyncAuthored(map[string]string{askedPR: "fix"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := w.core.RecordGoalEvent(g.ID, EventPROpened, "agent creator opened "+askedPR, g.ID+":pr:"+askedPR); err != nil {
+				t.Fatal(err)
+			}
+			if creatorGone {
+				w.stop("creator")
+			}
+			b := w.board(t)
+			if len(rowsOf(b.Needs, askedPR)) != 0 {
+				t.Fatal("conflict entered the owner's queue")
+			}
+			if err := w.core.Notice(b); err != nil {
+				t.Fatal(err)
+			}
+			w.clock = w.clock.Add(WakeDebounce)
+			if err := w.core.Wake(w.board(t)); err != nil {
+				t.Fatal(err)
+			}
+			w.dispatch(t)
+			found := false
+			for _, text := range wakes(w.handedTo(m.Session)) {
+				if strings.Contains(text, "conflict:") && strings.Contains(text, askedPR) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("manager missed conflict: %+v", w.handedTo(m.Session))
+			}
+			if len(rowsOf(w.board(t).Needs, askedPR)) != 0 {
+				t.Fatal("manager delivery escalated the conflict to owner")
+			}
+		})
+	}
+}

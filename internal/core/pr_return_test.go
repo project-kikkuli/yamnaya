@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestConflictingPullRequestsReturnToTheirOwnerAfterTheCreatorExits(t *testing.T) {
+func TestPRFeedbackReachesItsOwnerAfterTheCreatorExits(t *testing.T) {
 	for _, gone := range []bool{false, true} {
 		t.Run(map[bool]string{false: "creator running", true: "creator exited"}[gone], func(t *testing.T) {
 			w := newOrgWorld(t)
@@ -32,11 +32,10 @@ func TestConflictingPullRequestsReturnToTheirOwnerAfterTheCreatorExits(t *testin
 				w.stop("creator")
 			}
 			b := w.board(t)
-			ns := rowsOf(b.Needs, askedPR)
-			if len(ns) != 1 {
-				t.Fatalf("conflict rows %+v", ns)
+			n, err := w.core.PRFeedbackNeed(b, askedPR)
+			if err != nil {
+				t.Fatal(err)
 			}
-			n := ns[0]
 			if n.Check() != CheckNone || n.Verb() != "fix" || !strings.Contains(n.DoLine(), "conflict") {
 				t.Fatalf("not a repair row: %+v", n)
 			}
@@ -49,30 +48,6 @@ func TestConflictingPullRequestsReturnToTheirOwnerAfterTheCreatorExits(t *testin
 			}
 			if len(w.launches.sent) != 1 || !strings.HasPrefix(w.launches.sent[0], target+": ") || !strings.Contains(w.launches.sent[0], askedPR) || !strings.Contains(w.launches.sent[0], "required checks") {
 				t.Fatalf("delivery %+v", w.launches.sent)
-			}
-		})
-	}
-}
-
-func TestConflictQueueRejectsClosedForeignAndStaleReads(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		change func(*PRStatus)
-		want   bool
-	}{
-		{"current conflict", func(*PRStatus) {}, true},
-		{"merged", func(s *PRStatus) { s.State = "MERGED" }, false},
-		{"closed", func(s *PRStatus) { s.State = "CLOSED" }, false},
-		{"foreign", func(s *PRStatus) { s.Merge.Author = "someone else" }, false},
-		{"stale", func(s *PRStatus) { s.Fetched = s.Fetched.Add(-prMergeFresh) }, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w := newOrgWorld(t)
-			st := readyStatus(w)
-			st.Merge.Mergeable = "CONFLICTING"
-			tc.change(&st)
-			if got := st.ConflictForOwner(w.clock); got != tc.want {
-				t.Fatalf("got %v", got)
 			}
 		})
 	}
@@ -209,7 +184,7 @@ type failedPRSender struct{ sends }
 
 func (*failedPRSender) Send(Live, string) (string, error) { return "", fmt.Errorf("delivery failed") }
 
-func TestReturningAPRTransfersOnlyTheCurrentConflictVersion(t *testing.T) {
+func TestReturningAPRTransfersOnlyTheCurrentReviewVersion(t *testing.T) {
 	for _, review := range []bool{false, true} {
 		for _, fails := range []bool{false, true} {
 			t.Run(fmt.Sprintf("review=%v failure=%v", review, fails), func(t *testing.T) {
@@ -219,8 +194,6 @@ func TestReturningAPRTransfersOnlyTheCurrentConflictVersion(t *testing.T) {
 					w.core.Launches = &failedPRSender{}
 				}
 				st := readyStatus(w)
-				st.Merge.Mergeable = "CONFLICTING"
-				st.Merge.MergeState = "DIRTY"
 				if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
 					t.Fatal(err)
 				}
@@ -249,13 +222,18 @@ func TestReturningAPRTransfersOnlyTheCurrentConflictVersion(t *testing.T) {
 				if (len(left) > 0) != fails {
 					t.Fatalf("after delivery rows %+v", left)
 				}
-				st.Merge.Mergeable, st.Merge.MergeState = "MERGEABLE", "CLEAN"
+				st.Merge.OID = "new-head"
+				if review {
+					if err := w.core.Store.SyncReviews([]ReviewRequest{{URL: askedPR, Updated: "new-review-version"}}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
 					t.Fatal(err)
 				}
 				ready := rowsOf(w.board(t).Needs, askedPR)
 				if len(ready) != 1 || ready[0].Conflicting() {
-					t.Fatalf("same-head ready row suppressed %+v", ready)
+					t.Fatalf("new review version suppressed %+v", ready)
 				}
 			})
 		}
@@ -336,15 +314,15 @@ func TestReturningAnExitedStandaloneCreatorResumesWithThePRFeedback(t *testing.T
 	}
 }
 
-func TestNewConflictTasksRequireARecordedAgentOrGoal(t *testing.T) {
+func TestConflictingPRsNeverRequireTheOwner(t *testing.T) {
 	for _, tc := range []struct {
-		name, owner  string
-		review, want bool
+		name, owner string
+		review      bool
 	}{
-		{name: "known creator", owner: "creator", want: true},
-		{name: "known goal", owner: "goal", want: true},
+		{name: "known creator", owner: "creator"},
+		{name: "known goal", owner: "goal"},
 		{name: "unknown owner"},
-		{name: "existing review without owner", review: true, want: true},
+		{name: "existing review without owner", review: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newOrgWorld(t)
@@ -381,8 +359,16 @@ func TestNewConflictTasksRequireARecordedAgentOrGoal(t *testing.T) {
 				}
 			}
 			rows := rowsOf(w.board(t).Needs, askedPR)
-			if (len(rows) > 0) != tc.want {
-				t.Fatalf("rows %+v want visible %v", rows, tc.want)
+			if len(rows) != 0 {
+				t.Fatalf("conflict requires owner: %+v", rows)
+			}
+			st.Merge.Mergeable, st.Merge.MergeState = "MERGEABLE", "CLEAN"
+			if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+				t.Fatal(err)
+			}
+			rows = rowsOf(w.board(t).Needs, askedPR)
+			if len(rows) == 0 {
+				t.Fatal("ready pull request did not return for review")
 			}
 			if len(rows) > 0 && tc.owner != "" && rows[0].PROwner == nil {
 				t.Fatal("owner not attached")
