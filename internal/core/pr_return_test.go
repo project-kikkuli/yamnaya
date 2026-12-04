@@ -153,3 +153,24 @@ func TestReturningAnExitedRemoteOwnerRunsOnItsOwnHost(t *testing.T) {
 		t.Fatalf("remote delivery %+v", r.ran)
 	}
 }
+
+func TestReturningAPRStartsAManagerWithoutASessionOnlyOnce(t *testing.T) {
+	w := newOrgWorld(t)
+	_, m := w.goal(t, "ship fix", "/repo/widgets")
+	w.stop(m.Session)
+	m.Session = ""
+	if err := w.core.Store.SaveManager(m); err != nil {
+		t.Fatal(err)
+	}
+	before := len(w.launches.starts)
+	n := Need{PR: &PR{URL: askedPR}, PROwner: &PROwner{Manager: m.ID}}
+	if _, err := w.core.ReturnPR(w.board(t), n, "fix the conflicts"); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.launches.starts) != before+1 {
+		t.Fatalf("started %+v", w.launches.starts)
+	}
+	if len(w.launches.sent) != 1 || !strings.Contains(w.launches.sent[0], askedPR) {
+		t.Fatalf("feedback %+v", w.launches.sent)
+	}
+}

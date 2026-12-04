@@ -175,6 +175,10 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 			if m.LastError != "" {
 				return "", fmt.Errorf("%s: %s", m.Shown(), m.LastError)
 			}
+			if m.Session == "" {
+				return "", fmt.Errorf("%s started without a session", m.Shown())
+			}
+			return c.Launches.Send(Live{Session: Session{ID: m.Session, Harness: m.Harness, Profile: m.Profile, Cwd: m.Directory}}, text)
 		}
 		if err = c.tell(b, m.Session, text, true); err != nil {
 			return "", err
