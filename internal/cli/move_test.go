@@ -200,3 +200,18 @@ func TestMoveLeavesASessionItCannotCarryWhole(t *testing.T) {
 		})
 	}
 }
+
+func TestAnAssignedWorkerMovedHereEndsHere(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	l := testLauncher(t, t.TempDir())
+	rec := launch.Record{Key: "worker", Harness: "claude", Session: "s1", Assignment: "held-by-the-host-it-left", Arrival: "token", Prompt: "fix it", Started: time.Now(),
+		Worktree: launch.Worktree{Path: t.TempDir()}}
+	if err := l.records.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.End(rec.Key, ""); err != nil {
+		t.Fatalf("ending a worker ym move brought here: %v", err)
+	}
+}
