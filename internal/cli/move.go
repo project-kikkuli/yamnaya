@@ -422,8 +422,8 @@ func (l launcher) arrive(dir string) (string, error) {
 		exec.Command("git", "--git-dir="+rec.Worktree.GitDir, "fetch", "--quiet", "origin").Run()
 	} else if rec.Worktree.GitDir != "" && m.Origin != "" {
 		// A clone of its own keeps the worktree a worktree, which ym kill removes alone.
-		if out, err := exec.Command("git", "clone", "--quiet", m.Origin, filepath.Dir(rec.Worktree.GitDir)).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("clone %s for %s: %w: %s", m.Origin, rec.Key, err, strings.TrimSpace(string(out)))
+		if err := core.CloneRepo(m.Origin, filepath.Dir(rec.Worktree.GitDir)); err != nil {
+			return "", fmt.Errorf("%s: %w", rec.Key, err)
 		}
 	}
 	rec.Moved, rec.Adopted, rec.Landed = "", false, time.Now()

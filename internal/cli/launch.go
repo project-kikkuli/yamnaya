@@ -451,7 +451,7 @@ func (l launcher) Start(n core.NewLaunch) (core.Started, error) {
 	}
 	if n.Repo != "" && !core.IsRepoPath(n.Repo) && l.core != nil {
 		var err error
-		n.Repo, err = l.core.ResolveRepo(n.Repo)
+		n.Repo, err = l.core.ResolveOrClone(n.Repo, n.Clone)
 		if err != nil {
 			return core.Started{}, err
 		}
@@ -601,6 +601,7 @@ func (l launcher) await(rec launch.Record) (launch.Record, error) {
 func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var useCodex bool
 	var repo, slug, selected, source, host string
+	var src core.RepoSource
 	cmd := &cobra.Command{
 		Use:   "new [--codex] [--repo NAME|PATH] [--slug S] <prompt>",
 		Short: "Start claude (or codex) on a prompt in a new worktree, in ym's own tmux server",
@@ -628,7 +629,7 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 			if n.Repo == "" {
 				n.Repo, err = os.Getwd()
 			} else if host == "" || host == e.core.SelfName() {
-				n.Repo, err = e.core.ResolveRepo(n.Repo)
+				n.Repo, err = e.core.ResolveOrClone(n.Repo, src)
 			}
 			if err != nil {
 				return err
@@ -652,6 +653,8 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile id on this host")
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "start codex instead of claude")
 	cmd.Flags().StringVar(&repo, "repo", "", "repository to branch from, by path or by any part of its name (default: the current directory's)")
+	cmd.Flags().StringVar(&src.Origin, "origin", "", "clone the repository from this origin when this host has none")
+	cmd.Flags().StringVar(&src.At, "clone-at", "", "where under home that clone goes (default: ~/src/<name>)")
 	cmd.Flags().StringVar(&host, "host", "", "host to launch on, owner for the host the owner sits at (default: the board's selected host)")
 	cmd.Flags().StringVar(&source, "source", "", "stable work identity for idempotent launch replay")
 	cmd.Flags().StringVar(&slug, "slug", "", "worktree and branch name (default: from the prompt)")

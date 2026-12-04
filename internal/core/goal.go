@@ -102,7 +102,8 @@ func (c *Core) NewGoalOn(host, name, ask, repo, harness, under, requester string
 	if err != nil {
 		return Goal{}, err
 	}
-	out, err := c.runOrRelay(host, relayYM{Args: pinLaunchHost(host, goalArgs(name, ask, repo, harness, firstProfile(selected), c.parentOn(host, parent))), Requester: requester})
+	args := sourced(goalArgs(name, ask, c.RepoForHost(repo), harness, firstProfile(selected), c.parentOn(host, parent)), c.SourceOf(repo))
+	out, err := c.runOrRelay(host, relayYM{Args: pinLaunchHost(host, args), Requester: requester})
 	return Goal{Ask: ask, Repo: repo, Host: host, Evidence: strings.TrimSpace(out)}, err
 }
 

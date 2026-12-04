@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -383,4 +384,34 @@ func TestARelayedStartRunsOnceWhenItsWorkServiceCannotStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAGoalOnAHostWithoutItsRepositoryClonesItFromTheRequestersOrigin(t *testing.T) {
+	isolate(t, func(t *testing.T) {
+		t.Setenv("YAMNAYA_NO_SERVE", "1")
+		home, _ := filepath.EvalSymlinks(t.TempDir())
+		t.Setenv("HOME", home)
+		a, b, chief, sync, _ := relayedHosts(t)
+		origin, clone := filepath.Join(t.TempDir(), "tool"), filepath.Join(t.TempDir(), "tool")
+		for _, args := range [][]string{{"init", "--quiet", origin}, {"-C", origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "first"},
+			{"clone", "--quiet", origin, clone}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
+		}
+		b.Roots = func() []string { return []string{filepath.Dir(clone)} }
+		if out, err := goalRun(b, chief.Session, "--host", a.SelfName(), "--repo", "tool", "ship the fix"); err != nil {
+			t.Fatalf("ym goal on b: %v: %s", err, out)
+		}
+		for range 3 {
+			sync()
+		}
+		want := filepath.Join(home, "src", "tool")
+		if started := managersOn(t, a); len(started) != 1 || started[0].Repo != want {
+			t.Fatalf("a started %+v; want one manager in %s", started, want)
+		}
+		if out, err := exec.Command("git", "-C", want, "remote", "get-url", "origin").Output(); err != nil || strings.TrimSpace(string(out)) != origin {
+			t.Fatalf("a's clone has origin %q, %v; want %s", out, err, origin)
+		}
+	})
 }

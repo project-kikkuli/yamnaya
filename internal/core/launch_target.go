@@ -34,5 +34,8 @@ func (c *Core) NewChiefOn(host, name, remit, repo, harness, selected string, chi
 		return "", err
 	}
 	args := c.chiefArgs(name, remit, c.RepoForHost(repo), harness, selected, children)
+	if repo != "" {
+		args = sourced(args, c.SourceOf(repo))
+	}
 	return c.RunOrRelay(host, pinLaunchHost(host, args)...)
 }

@@ -956,7 +956,7 @@ func (m Model) goalInput(text string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		repo, harness := m.newL.Repo, m.newL.Harness
-		return m, m.do(func() (string, error) {
+		return m, m.launchDo("goal", text, func() (string, error) {
 			g, mg, err := m.core.NewGoal(text, repo, harness, m.newL.Profile)
 			if err == nil && g.Host != "" {
 				return "started on " + g.Host + ": " + strings.SplitN(g.Evidence, "\n", 2)[0], m.core.Store.SetLaunchTarget(g.Host)
@@ -982,7 +982,7 @@ func (m Model) goalInput(text string) (tea.Model, tea.Cmd) {
 		}
 		name, repo, harness, over := m.chiefName, m.newL.Repo, m.newL.Harness, m.inPicks
 		m.picked = nil
-		return m, m.do(func() (string, error) {
+		return m, m.launchDo("chief", name, func() (string, error) {
 			c, err := m.core.NewChief(name, text, repo, harness, over, m.newL.Profile)
 			if err == nil && c.Host != "" {
 				return "chief " + name + " started on " + c.Host, m.core.Store.SetLaunchTarget(c.Host)

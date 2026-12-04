@@ -102,7 +102,9 @@ type NewLaunch struct {
 	Prompt     string
 	Harness    string
 	Repo       string
-	Directory  string
+	// Clone is where a host lacking Repo clones it from.
+	Clone     RepoSource
+	Directory string
 	// Slug names the worktree and branch; empty derives it from Prompt.
 	Slug string
 	// Parent is the session that spawned this one, or empty.

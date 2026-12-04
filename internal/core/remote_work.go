@@ -140,6 +140,7 @@ func (c *Core) localKey(key string) string {
 
 func (c *Core) sendRemoteLaunch(host string, n NewLaunch, a Assignment) (string, error) {
 	if n.Host != "" {
+		n.Clone = c.SourceOf(n.Repo)
 		n.Repo = c.RepoForHost(n.Repo)
 	}
 	g, err := c.Store.Goal(a.Goal)

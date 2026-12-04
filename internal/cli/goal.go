@@ -22,6 +22,7 @@ import (
 
 func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var repo, selected, under, host, name string
+	var src core.RepoSource
 	var useCodex bool
 	cmd := &cobra.Command{
 		Use:   "goal [--codex] [--host HOST] [--repo NAME|PATH] [--under CHIEF] [--name NAME] <ask>",
@@ -59,7 +60,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 					return err
 				}
 				if to != e.core.SelfName() {
-					g, err := e.core.NewGoalOn(to, name, args[0], e.core.RepoForHost(repo), harnessFlag(useCodex), under, requester, selected)
+					g, err := e.core.NewGoalOn(to, name, args[0], repo, harnessFlag(useCodex), under, requester, selected)
 					if err != nil {
 						return err
 					}
@@ -74,7 +75,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 					}
 				}
 			}
-			dir, err := e.repoArg(repo)
+			dir, err := e.repoArg(repo, src)
 			if err != nil {
 				return err
 			}
@@ -98,6 +99,8 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 		}),
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "repository the goal is in, by path or by any part of its name (default: the current directory's)")
+	cmd.Flags().StringVar(&src.Origin, "origin", "", "clone the repository from this origin when this host has none")
+	cmd.Flags().StringVar(&src.At, "clone-at", "", "where under home that clone goes (default: ~/src/<name>)")
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile for the manager and verifiers")
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "run the manager, and the goal's verifiers, on codex instead of claude")
 	cmd.Flags().StringVar(&under, "under", "", "chief the goal's manager reports to, or host/chief on another host (default: the calling chief, else you)")
@@ -145,11 +148,11 @@ func harnessFlag(useCodex bool) string {
 	return ""
 }
 
-func (e *env) repoArg(repo string) (string, error) {
+func (e *env) repoArg(repo string, src core.RepoSource) (string, error) {
 	if repo == "" {
 		return os.Getwd()
 	}
-	return e.core.ResolveRepo(repo)
+	return e.core.ResolveOrClone(repo, src)
 }
 
 type goalRow struct {
@@ -869,6 +872,7 @@ func goalAuthorityCmd(with func(runFunc) func(*cobra.Command, []string) error) *
 
 func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var repo, remit, over, selected, host string
+	var src core.RepoSource
 	var useCodex bool
 	cmd := &cobra.Command{
 		Use:   "chief [--codex] [--repo R] [--remit TEXT] [--over ID,ID] <name>",
@@ -902,7 +906,7 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 			dir := ""
 			if repo != "" {
 				var err error
-				dir, err = e.repoArg(repo)
+				dir, err = e.repoArg(repo, src)
 				if err != nil {
 					return err
 				}
@@ -932,6 +936,8 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 	}
 	cmd.Flags().StringVar(&host, "host", "", "host to launch on, owner for the host the owner sits at (default: the board's selected host)")
 	cmd.Flags().StringVar(&repo, "repo", "", "optional repository the chief can access; its session runs in a coordination workspace")
+	cmd.Flags().StringVar(&src.Origin, "origin", "", "clone the repository from this origin when this host has none")
+	cmd.Flags().StringVar(&src.At, "clone-at", "", "where under home that clone goes (default: ~/src/<name>)")
 	cmd.Flags().StringVar(&remit, "remit", "", "what the chief oversees, in your words")
 	cmd.Flags().StringVar(&over, "over", "", "managers, goals or chiefs it starts over, comma separated")
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile for the chief")

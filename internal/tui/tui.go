@@ -1861,13 +1861,29 @@ func (m Model) typed(text string) Model {
 func (m Model) startNew() (tea.Model, tea.Cmd) {
 	n, c := m.newL, m.core
 	m.message = "starting " + n.Harness + "…"
-	return m, m.do(func() (string, error) {
+	return m, m.launchDo("session", n.Prompt, func() (string, error) {
 		msg, err := c.StartNew(n)
 		if err == nil {
 			err = m.launchedHere("session", n.Harness)
 		}
 		first, _, _ := strings.Cut(msg, "\n")
 		return "started " + first, err
+	})
+}
+
+// launchDo is do for a launch, whose failure also becomes an item for the owner so it outlasts the status line.
+func (m Model) launchDo(what, ask string, f func() (string, error)) tea.Cmd {
+	c := m.core
+	return m.do(func() (string, error) {
+		msg, err := f()
+		if err == nil {
+			return msg, nil
+		}
+		it, ferr := c.LaunchFailed(what, ask, err)
+		if ferr != nil {
+			return msg, errors.Join(err, ferr)
+		}
+		return msg, fmt.Errorf("%w (item %s)", err, it.Key())
 	})
 }
 

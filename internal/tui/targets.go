@@ -123,7 +123,7 @@ func (m Model) remoteArgs(text string) ([]string, error) {
 		args = append(args, "--profile", m.newL.Profile)
 	}
 	if m.newL.Repo != "" {
-		args = append(args, "--repo", filepath.Base(m.newL.Repo))
+		args = append(append(args, "--repo", filepath.Base(m.newL.Repo)), m.core.SourceOf(m.newL.Repo).Args()...)
 	}
 	return append(args, "--", text), nil
 }
@@ -143,7 +143,7 @@ func (m Model) launchRemote(text string) (tea.Model, tea.Cmd) {
 	kind, harness := map[inputKind]string{inNew: "session", inGoal: "goal", inChief: "chief", inRemit: "chief"}[m.inKind], m.newL.Harness
 	m.picked = nil
 	m.message = "starting on " + tag + "…"
-	return m, m.do(func() (string, error) {
+	return m, m.launchDo(kind, text, func() (string, error) {
 		out, err := c.RunRemote(host, args...)
 		if err != nil {
 			return "", err

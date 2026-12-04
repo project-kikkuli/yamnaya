@@ -229,7 +229,7 @@ func (c *Core) ResolveRepo(ref string) (string, error) {
 	}
 	matches := MatchRepos(repos, ref)
 	if len(matches) == 0 {
-		return "", Final(fmt.Errorf("no repository matches %q", ref))
+		return "", Final(fmt.Errorf("%w %q", ErrNoRepo, ref))
 	}
 	idOf := func(r string) string {
 		if id := RepoIDOf(r); id != "" {
@@ -324,7 +324,7 @@ func (c *Core) StartNew(n NewLaunch) (string, error) {
 			out, err := c.sendRemoteLaunch(host, n, assignment)
 			return out + suffix, err
 		}
-		args := []string{"new", "--host", host, "--repo", c.RepoForHost(n.Repo), "--source", n.Source}
+		args := append([]string{"new", "--host", host, "--repo", c.RepoForHost(n.Repo), "--source", n.Source}, c.SourceOf(n.Repo).Args()...)
 		if n.Harness == "codex" {
 			args = append(args, "--codex")
 		}

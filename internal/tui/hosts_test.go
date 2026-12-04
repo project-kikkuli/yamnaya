@@ -19,6 +19,7 @@ import (
 type remotes struct {
 	boards []core.RemoteBoard
 	ran    [][]string
+	fail   error
 }
 
 func (r *remotes) Hosts() []string {
@@ -31,6 +32,9 @@ func (r *remotes) Hosts() []string {
 func (r *remotes) Boards() []core.RemoteBoard { return r.boards }
 func (r *remotes) Run(host string, args ...string) (string, error) {
 	r.ran = append(r.ran, append([]string{host}, args...))
+	if r.fail != nil {
+		return "", r.fail
+	}
 	return "claude app-wt-ok (id pending) in /home/me/app-wt-ok on branch ok\nopen: ym open app-wt-ok", nil
 }
 func (r *remotes) Attach(host string, args ...string) *exec.Cmd { return exec.Command("true") }
@@ -133,6 +137,32 @@ func TestLaunchesStartWhereTheTargetSaysAndTheNextOneDefaultsThere(t *testing.T)
 				t.Fatalf("next launch on %q, want %q; footer:\n%s", m.launchOn, c.next, ansi.Strip(strings.Join(m.footer(), "\n")))
 			}
 		})
+	}
+}
+
+func TestALaunchTheHostRefusesStaysWithTheOwnerAsAnItem(t *testing.T) {
+	m, k, _ := setup(t)
+	k.Launches = &launches{}
+	m = place(t, m, k)
+	m, r := withBox(t, m, k)
+	r.fail = errors.New(`exit status 3: ym: no repository matches "app"`)
+	m = press(t, to(t, m, mission("lead")), "N", "ctrl+t")
+	m = press(t, press(t, m, strings.Split("ship", "")...), "enter")
+	items, err := k.Store.Items(core.ItemFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filed []core.Item
+	for _, it := range items {
+		if strings.Contains(it.Question, "no repository matches") {
+			filed = append(filed, it)
+		}
+	}
+	if len(filed) != 1 || filed[0].Recipient != core.Owner || !strings.Contains(filed[0].Question, `"ship"`) {
+		t.Fatalf("items about the refusal %+v; want one to the owner naming the goal", filed)
+	}
+	if !strings.Contains(m.message, "no repository matches") || !strings.Contains(m.message, filed[0].Key()) {
+		t.Fatalf("message %q; want the refusal and its item", m.message)
 	}
 }
 
