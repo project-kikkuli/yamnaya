@@ -56,6 +56,7 @@ const (
 	inDismissLater
 	inLater
 	inSend
+	inPRFeedback
 	inPanel
 	inNew
 	inNewRepo
@@ -111,7 +112,8 @@ type frame struct {
 }
 
 type Model struct {
-	peaks mountains
+	prFeedback *core.Need
+	peaks      mountains
 	// goal and chief are the manager ids the goal and chief views show.
 	goal, chief string
 	// feedFrom is when the open goal view was entered: news read from then on stays marked new while it shows.
@@ -1695,6 +1697,13 @@ func (m Model) inputKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return in.then(m, text)
 		case inBroadcast:
 			return m.broadcast(text)
+		case inPRFeedback:
+			if text == "" || m.prFeedback == nil {
+				return m, nil
+			}
+			n, b := *m.prFeedback, m.board
+			m.prFeedback = nil
+			return m, m.do(func() (string, error) { return m.core.ReturnPR(b, n, text) })
 		case inSend:
 			if text == "" {
 				return m, nil

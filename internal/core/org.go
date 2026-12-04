@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS ym_review_requests (
 	state TEXT NOT NULL,
 	seen_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ym_pr_owners (
+ url TEXT PRIMARY KEY, session TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL, manager TEXT NOT NULL, name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ym_authored_prs (
 	url TEXT PRIMARY KEY,
 	title TEXT NOT NULL DEFAULT ''

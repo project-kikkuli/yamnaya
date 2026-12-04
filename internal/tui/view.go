@@ -319,7 +319,7 @@ func (m Model) footer() []string {
 	if m.mode == modeInput {
 		repo := filepath.Base(m.newL.Repo)
 		label := map[inputKind]string{inAnswer: "answer " + m.inLabel, inDismiss: "dismiss " + m.inLabel + " because", inRename: "rename to", inName: "rename " + m.inLabel + " to", inFilter: "filter",
-			inDismissLater: "dismiss every item of an ended goal because", inLater: "later (1h, t tonight, m tomorrow)", inPanel: m.panelLabel(), inSend: "send " + m.inLabel, inBroadcast: "broadcast to " + m.inLabel,
+			inDismissLater: "dismiss every item of an ended goal because", inLater: "later (1h, t tonight, m tomorrow)", inPanel: m.panelLabel(), inPRFeedback: "send PR feedback " + m.inLabel, inSend: "send " + m.inLabel, inBroadcast: "broadcast to " + m.inLabel,
 			inNew: "new " + m.newL.Harness + " session in " + repo + ", prompt", inNewRepo: m.pickLabel(),
 			inPhases: "phases of " + m.inLabel + " (a, b, c)", inVibe: "vibe of " + m.inLabel + " (any fitting place: why)",
 			inGoal: "new " + m.newL.Harness + " goal in " + repo + ", in your words", inChief: "new " + m.newL.Harness + " " + m.inLabel + ", its name",

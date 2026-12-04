@@ -407,7 +407,7 @@ func (n Need) Check() Check {
 
 // mergeable reports a merge row: the board decides which pull requests are ready, and only the owner's own ever merge.
 func (n Need) mergeable() bool {
-	return n.PR != nil && n.PR.Status != nil && n.PR.Status.OwnedPR()
+	return n.PR != nil && n.PR.Status != nil && n.PR.Status.OwnedPR() && n.PR.Status.Merge.Mergeable != "CONFLICTING"
 }
 
 // Accept is what the row's accept key does once the row is open and shows the rec: the check mark, or answering with a rec the
@@ -775,6 +775,9 @@ func (n Need) nameIn(o Org) string {
 
 // Verb is the row's three-letter action.
 func (n Need) Verb() string {
+	if n.Conflicting() {
+		return "fix"
+	}
 	if n.Linear != nil {
 		return "lin"
 	}
@@ -848,6 +851,9 @@ func (n Need) DoLine() string {
 		if n.PR.Status != nil {
 			title = n.PR.Status.Title
 		}
+		if n.Conflicting() {
+			title = "conflicts with base · " + title
+		}
 		return prLabel(*n.PR, title)
 	case n.Review != nil:
 		if found := PRsIn(n.Review.URL); len(found) == 1 {
@@ -899,6 +905,14 @@ func (n Need) Why() []string {
 			line += fmt.Sprintf(" · +%d/-%d", st.Merge.Additions, st.Merge.Deletions)
 		}
 		out := []string{line, n.PR.URL}
+		if n.PROwner != nil {
+			if n.PROwner.Session != "" {
+				out = append(out, "agent: "+n.PROwner.Name+" "+sessionOn(n.PROwner.Host, n.PROwner.Session))
+			}
+			if n.PROwner.Manager != "" {
+				out = append(out, "goal manager: "+n.PROwner.Manager)
+			}
+		}
 		for _, a := range n.MergeAsks {
 			out = append(out, "merging closes "+a.Ref()+": "+oneLine(a.Question))
 		}

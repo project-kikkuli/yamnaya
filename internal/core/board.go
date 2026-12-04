@@ -218,6 +218,7 @@ func (p Project) Duplicated() bool {
 
 // Need is one row of the needs-you list: a permission prompt, a session on its first-run setup, an open item, or an idle session whose last reply asks the owner.
 type Need struct {
+	PROwner *PROwner
 	Linear  *LinearIssue
 	Session *Live
 	Item    *Item

@@ -368,11 +368,11 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 		m, managed := o.Managed(sessionOn(s.Remote, s.Key()), b.parents)
 		for _, pr := range s.AllPRs() {
 			st, ok := statuses[pr.URL]
-			if seen[pr.URL] || !ok || !st.ReadyForOwner(b.At) || !st.OwnedPR() {
+			if seen[pr.URL] || !ok || (!st.ReadyForOwner(b.At) && !st.ConflictForOwner(b.At)) || !st.OwnedPR() {
 				continue
 			}
 			seen[pr.URL] = true
-			if canMerge(prRepoName(pr)) && managed {
+			if canMerge(prRepoName(pr)) && managed && st.Merge.Mergeable != "CONFLICTING" {
 				continue
 			}
 			pr.Status = &st
@@ -395,7 +395,7 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	}
 	managers := map[string]string{}
 	for id, urls := range tracked {
-		if g, ok := o.Goals[id]; ok && o.Active(o.Managers[g.ManagerID]) {
+		if g, ok := o.Goals[id]; ok {
 			for _, url := range urls {
 				managers[url] = g.ManagerID
 			}
@@ -409,12 +409,12 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	for _, url := range urls {
 		st, ok := statuses[url]
 		found := PRsIn(url)
-		if seen[url] || !ok || len(found) != 1 || !st.ReadyForOwner(b.At) || !st.OwnedPR() {
+		if seen[url] || !ok || len(found) != 1 || (!st.ReadyForOwner(b.At) && !st.ConflictForOwner(b.At)) || !st.OwnedPR() {
 			continue
 		}
 		seen[url] = true
 		pr, manager := found[0], managers[url]
-		if manager != "" && canMerge(prRepoName(pr)) {
+		if manager != "" && canMerge(prRepoName(pr)) && st.Merge.Mergeable != "CONFLICTING" {
 			continue
 		}
 		if st.Title == "" {
@@ -470,7 +470,7 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	extra, b.Later = attachMergeAsks(extra, b.Later, asks, statuses, dismissed)
 	b.Needs = append(extra, b.Needs...)
 	b.Needs, b.Later = dropAskedReviews(b.Needs, b.Later)
-	return nil
+	return c.attachPROwners(b, statuses, managers)
 }
 
 // DismissKeys are what clearing the need records: one per open thread for a document, so its row stays hidden while threads

@@ -88,6 +88,16 @@ func (m *Model) move(key string) {
 
 // reply answers the row's open item, else sends a follow-up to the row's session.
 func (m Model) reply(r row) (tea.Model, tea.Cmd) {
+	if r.need != nil && r.need.PullRequest() != nil && r.need.PROwner != nil {
+		n, b := *r.need, m.board
+		if n.Conflicting() {
+			return m, m.do(func() (string, error) { return m.core.ReturnPR(b, n, "") })
+		}
+		m.startInput(inPRFeedback, "", "", "", false)
+		m.prFeedback = &n
+		m.inLabel = n.PullRequest().URL
+		return m, nil
+	}
 	if r.item != nil && r.item.State == core.ItemOpen {
 		m.startInput(inAnswer, r.item.Key(), "", r.item.Rec, true)
 		m.inLabel = r.item.ID
