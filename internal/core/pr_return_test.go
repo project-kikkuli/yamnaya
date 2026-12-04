@@ -356,6 +356,9 @@ func TestNewConflictTasksRequireARecordedAgentOrGoal(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.review {
+				if err := w.core.Store.SyncAuthored(map[string]string{askedPR: "fix"}); err != nil {
+					t.Fatal(err)
+				}
 				if err := w.core.Store.SyncReviews([]ReviewRequest{{URL: askedPR, Updated: "review-version"}}); err != nil {
 					t.Fatal(err)
 				}

@@ -70,3 +70,14 @@ func TestReplyOnAnUnownedPRExplainsTheMissingOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestReplyOnAnUnownedHeldMergeAskStillAnswersItsItem(t *testing.T) {
+	m := New(&core.Core{})
+	it := core.Item{ID: "C1", Seq: 1, State: core.ItemOpen, Rec: "merge it"}
+	n := core.Need{Item: &it, HeldPR: &core.PR{URL: "https://github.com/acme/repo/pull/7"}}
+	next, cmd := m.reply(row{need: &n, item: &it})
+	got := next.(Model)
+	if cmd != nil || got.mode != modeInput || got.inKind != inAnswer {
+		t.Fatalf("held item reply mode %v kind %v", got.mode, got.inKind)
+	}
+}
