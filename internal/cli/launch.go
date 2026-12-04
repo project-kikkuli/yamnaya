@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -262,13 +261,7 @@ func (l launcher) settle(rec launch.Record) (launch.Record, error) {
 		if bind == nil {
 			return rec, errors.New("assignment settlement needs ym's core")
 		}
-		err := bind(rec.Assignment, rec.Session, rec.Parent)
-		// A session ym move brought here leaves its assignment with the host that holds it.
-		if errors.Is(err, sql.ErrNoRows) && rec.Arrival != "" {
-			rec.Assignment = ""
-			err = l.records.Save(rec)
-		}
-		if err != nil {
+		if err := bind(rec.Assignment, rec.Session, rec.Parent); err != nil {
 			return rec, fmt.Errorf("settle assignment %s for %s: %w", rec.Assignment, rec.Key, err)
 		}
 	}
