@@ -76,3 +76,46 @@ func TestStoppingTheControlDaemonLeavesItsExistingAgentRunning(t *testing.T) {
 		t.Fatalf("daemon shutdown ended the agent: original %+v, current %+v, %v", pane, current, err)
 	}
 }
+
+func TestAServeWhosePassWaitsOnASlowCommandStillHeartbeatsAndStopsOnSIGTERM(t *testing.T) {
+	state := t.TempDir()
+	cmd := exec.Command(os.Args[0], "serve", "--discover=false", "--interval=50ms", "--briefs=")
+	cmd.Env = append(os.Environ(), testRun+"=1", stalledPass+"=1", "YAMNAYA_STATE_DIR="+state, "YAMNAYA_NO_SERVE=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { cmd.Process.Kill() })
+	beats := map[string]bool{}
+	for deadline := time.Now().Add(10 * time.Second); len(beats) < 3; time.Sleep(20 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("serve exited mid-pass: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve stuck in a pass wrote %d heartbeats, want 3", len(beats))
+		}
+		raw, _ := os.ReadFile(filepath.Join(state, "work-service.json"))
+		var beat struct {
+			PID       int    `json:"pid"`
+			At        string `json:"at"`
+			PassSince string `json:"pass_since"`
+		}
+		if json.Unmarshal(raw, &beat) == nil && beat.PID == cmd.Process.Pid && beat.PassSince != "" {
+			beats[beat.At] = true
+		}
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve shutdown mid-pass: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve ignored SIGTERM while its pass waited on a command")
+	}
+}

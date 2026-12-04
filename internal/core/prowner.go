@@ -1,7 +1,6 @@
 package core
 
 import (
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -49,12 +48,12 @@ func branchOwns(worktree, branch, head, oid string, ahead int, now time.Time) bo
 		return e.own
 	}
 	git := func(args ...string) bool {
-		cmd := exec.Command("git", append([]string{"-C", worktree}, args...)...)
+		cmd := gitQuery(append([]string{"-C", worktree}, args...)...)
 		cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
 		return cmd.Run() == nil
 	}
 	config := func(key string) string {
-		out, _ := exec.Command("git", "-C", worktree, "config", "--get", "branch."+branch+"."+key).Output()
+		out, _ := gitQuery("-C", worktree, "config", "--get", "branch."+branch+"."+key).Output()
 		return strings.TrimSpace(string(out))
 	}
 	own := config("remote") == "origin" && config("merge") == "refs/heads/"+head || !git("cat-file", "-e", oid+"^{commit}") || git("merge-base", "--is-ancestor", oid, "HEAD") ||

@@ -2,39 +2,36 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/project-kikkuli/yamnaya/internal/tui"
 )
 
-// childrenEnv hands a restarted ym the detached children it must reap, since exec drops the goroutines waiting on them.
-const childrenEnv = "YM_CHILDREN"
+// restartedEnv marks a ym that replaced itself by exec; children the old image started outlive their waiters there.
+const restartedEnv = "YM_CHILDREN"
 
-var children sync.Map
-
-// reap waits for pid in the background, keeping it listed for a restart until it exits; the token keeps a reused pid listed.
-func reap(pid int, wait func()) {
-	token := new(int)
-	children.Store(pid, token)
-	go func() {
-		wait()
-		children.CompareAndDelete(pid, token)
-	}()
-}
-
-// adoptChildren reaps the detached children a previous ym image left to this one.
-func adoptChildren() {
-	list := os.Getenv(childrenEnv)
-	os.Unsetenv(childrenEnv)
-	for _, f := range strings.Split(list, ",") {
+// AdoptChildren reaps, in a restarted ym, every child the previous image left running or already exited, before this image starts any.
+func AdoptChildren() {
+	if os.Getenv(restartedEnv) == "" {
+		return
+	}
+	os.Unsetenv(restartedEnv)
+	for {
+		var ws syscall.WaitStatus
+		if pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil); pid <= 0 || err != nil {
+			break
+		}
+	}
+	out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+	for _, f := range strings.Fields(string(out)) {
 		if pid, err := strconv.Atoi(f); err == nil {
-			reap(pid, func() {
+			go func() {
 				var ws syscall.WaitStatus
 				syscall.Wait4(pid, &ws, 0, nil)
-			})
+			}()
 		}
 	}
 }
@@ -45,12 +42,7 @@ func Restart() error {
 	if err != nil {
 		return err
 	}
-	var pids []string
-	children.Range(func(k, _ any) bool {
-		pids = append(pids, strconv.Itoa(k.(int)))
-		return true
-	})
-	return syscall.Exec(self, os.Args, append(os.Environ(), childrenEnv+"="+strings.Join(pids, ","), tui.RestartedEnv+"=1"))
+	return syscall.Exec(self, os.Args, append(os.Environ(), restartedEnv+"=1", tui.RestartedEnv+"=1"))
 }
 
 // serveLockEnv hands a restarting ym serve's lock to its new image, so no other ym starts a second serve while the new one loads.

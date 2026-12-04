@@ -293,8 +293,8 @@ func gzipped(bin []byte) io.Reader {
 func pushBuild(host string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	run := func(stdin io.Reader, script string) ([]byte, error) {
-		c := exec.CommandContext(ctx, sshBin(), append(sshArgs(host, "-o", "BatchMode=yes"), script)...)
+	run := func(stdin io.Reader, script string, opts ...string) ([]byte, error) {
+		c := exec.CommandContext(ctx, sshBin(), append(sshArgs(host, append(opts, "-o", "BatchMode=yes")...), script)...)
 		c.WaitDelay = time.Second
 		c.Stdin = stdin
 		var errb bytes.Buffer
@@ -313,7 +313,8 @@ func pushBuild(host string) (string, error) {
 	if err != nil || current {
 		return "already current", err
 	}
-	if _, err := run(gzipped(bin), copyScript); err != nil {
+	// The copy takes a connection of its own: on the shared one its megabytes queue every relay behind them.
+	if _, err := run(gzipped(bin), copyScript, "-o", "ControlPath=none"); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("copied ym %s/%s", goos, arch), nil

@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -150,7 +149,7 @@ func worktreeHead(s Live) string {
 	if dir == "" || s.Remote != "" {
 		return ""
 	}
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	out, err := gitQuery("-C", dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return ""
 	}

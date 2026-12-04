@@ -694,7 +694,7 @@ func detachSelf(args ...string) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
-	reap(c.Process.Pid, func() { c.Wait() })
+	go c.Wait()
 	return nil
 }
 

@@ -3,19 +3,22 @@ package cli
 import (
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
 
 	"github.com/project-kikkuli/yamnaya/internal/agenttest"
+	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/disk"
 	"github.com/project-kikkuli/yamnaya/internal/pressure"
 	"github.com/project-kikkuli/yamnaya/internal/profile"
 )
 
 const (
-	testChild = "YM_CLI_TEST_CHILD"
-	testRun   = "YM_CLI_TEST_RUN"
+	testChild   = "YM_CLI_TEST_CHILD"
+	testRun     = "YM_CLI_TEST_RUN"
+	stalledPass = "YM_CLI_TEST_STALLED_PASS"
 )
 
 // TestMain keeps ym from rerunning the test binary as a helper, serve or relay, and runs the ym command a testRun copy names.
@@ -29,6 +32,9 @@ func TestMain(m *testing.M) {
 		dispatchControlFixture()
 	}
 	if os.Getenv(testRun) != "" {
+		if os.Getenv(stalledPass) != "" {
+			servePass = func(*core.Core, ...func(core.Board)) error { return exec.Command("sleep", "600").Run() }
+		}
 		root := NewRoot()
 		root.SetArgs(os.Args[1:])
 		if root.Execute() != nil {

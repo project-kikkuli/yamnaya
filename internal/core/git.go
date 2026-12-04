@@ -3,7 +3,6 @@ package core
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -230,7 +229,7 @@ func RepoName(dir string) string {
 }
 
 func revParse(dir string) GitInfo {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD").Output()
+	out, err := gitQuery("-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
 		return GitInfo{}
 	}
@@ -240,7 +239,7 @@ func revParse(dir string) GitInfo {
 	}
 	g := GitInfo{Top: lines[0], Common: filepath.Clean(lines[1]), Branch: lines[2]}
 	g.Origin = OriginKey(originOf(g.Common))
-	if out, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
+	if out, err := gitQuery("-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
 		g.Default = strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/")
 	}
 	return g
@@ -308,7 +307,7 @@ func ahead(dir, def string) int {
 	if def != "" {
 		not = append(not, "origin/"+def, def)
 	}
-	out, err := exec.Command("git", append([]string{"-C", dir, "rev-list", "--ignore-missing", "--count", "HEAD", "--not"}, not...)...).Output()
+	out, err := gitQuery(append([]string{"-C", dir, "rev-list", "--ignore-missing", "--count", "HEAD", "--not"}, not...)...).Output()
 	if err != nil {
 		return 0
 	}

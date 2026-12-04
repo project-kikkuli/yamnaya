@@ -156,7 +156,6 @@ func NewRoot() *cobra.Command {
 		if err := e.readRemotes(0, true); err != nil {
 			return err
 		}
-		adoptChildren()
 		dir, err := stateDir()
 		if err != nil {
 			return err

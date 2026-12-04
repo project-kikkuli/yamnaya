@@ -1,7 +1,6 @@
 package core
 
 import (
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +36,7 @@ func (c *Core) prBranches(worktree, branch string, facts Facts) []PRBranch {
 	c.prDiscovery.mu.Unlock()
 	if !ok || c.now().Sub(target.at) >= gitTTL {
 		config := func(k string) string {
-			out, _ := exec.Command("git", "-C", worktree, "config", "--get", "branch."+branch+"."+k).Output()
+			out, _ := gitQuery("-C", worktree, "config", "--get", "branch."+branch+"."+k).Output()
 			return strings.TrimSpace(string(out))
 		}
 		target = prTarget{at: c.now()}
