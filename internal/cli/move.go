@@ -36,6 +36,9 @@ type moving struct {
 	Home   string        `json:"home"`
 	// Origin is the repository's origin, which the other host clones when it has no clone of its own.
 	Origin string `json:"origin,omitempty"`
+	// Work is the goal work the session's assignment binds, which From, the host it left, held.
+	Work *core.RemoteAssignment `json:"work,omitempty"`
+	From string                 `json:"from,omitempty"`
 }
 
 const (
@@ -61,7 +64,11 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 	if carried.Parent, err = l.core.Spawner(rec.Session, rec.Parent); err != nil {
 		return "", err
 	}
-	pack, err := packMove(carried)
+	work, err := l.core.CarryWork(rec.Assignment)
+	if err != nil {
+		return "", fmt.Errorf("%s ended here with its work kept, but ym could not read its assignment, so ym revive %s resumes it here: %w", rec.Key, rec.Key, err)
+	}
+	pack, err := packMove(carried, work, l.core.SelfName())
 	if err != nil {
 		return "", fmt.Errorf("%s ended here with its work kept, but ym could not pack it for %s, so ym revive %s resumes it here: %w", rec.Key, host, rec.Key, err)
 	}
@@ -86,6 +93,11 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 	}
 	if err := l.dropPending(rec, "the session moved to "+host); err != nil {
 		return "", err
+	}
+	if work != nil {
+		if err := l.core.LeftWork(*work, host); err != nil {
+			out += fmt.Sprintf("; its assignment %s still binds it here: %v", rec.Assignment, err)
+		}
 	}
 	return fmt.Sprintf("moved %s to %s: %s", rec.Key, host, out), nil
 }
@@ -188,7 +200,7 @@ func (l launcher) leave(ref, host string, say func(string)) (launch.Record, erro
 const moveIdleWait = 15 * time.Minute
 
 // packMove is rec's record, bundle and conversation files as a gzipped tar.
-func packMove(rec launch.Record) ([]byte, error) {
+func packMove(rec launch.Record, work *core.RemoteAssignment, from string) ([]byte, error) {
 	files, err := conversationFiles(rec)
 	if err != nil {
 		return nil, err
@@ -223,7 +235,7 @@ func packMove(rec launch.Record) ([]byte, error) {
 	if rec.Recovery.Bundle != "" {
 		files[movingBundle] = rec.Recovery.Bundle
 	}
-	meta, err := json.Marshal(moving{Record: rec, Home: home, Origin: origin})
+	meta, err := json.Marshal(moving{Record: rec, Home: home, Origin: origin, Work: work, From: from})
 	if err != nil {
 		return nil, err
 	}
@@ -446,6 +458,12 @@ func (l launcher) arrive(dir string) (string, error) {
 	if err := l.dropPending(rec, "the session arrived from another host"); err != nil {
 		return "", err
 	}
+	rebound := ""
+	if m.Work != nil && l.core != nil {
+		if err := l.core.ArriveWork(*m.Work, m.From); err != nil {
+			rebound = fmt.Sprintf("; its assignment %s did not bind here: %v", rec.Assignment, err)
+		}
+	}
 	msg, err := l.revive(rec)
 	if errors.Is(err, core.ErrLaunchDeferred) {
 		rec.Landed, rec.Revive = time.Time{}, true
@@ -457,7 +475,7 @@ func (l launcher) arrive(dir string) (string, error) {
 		msg = fmt.Sprintf("arrived as %s but did not start: %v; ym revive %s here starts it", rec.Key, err, rec.Key)
 	}
 	os.RemoveAll(dir)
-	return msg, nil
+	return msg + rebound, nil
 }
 
 const arrivedState, absentState = "arrived", "absent"

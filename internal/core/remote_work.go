@@ -34,6 +34,8 @@ type WorkMessage struct {
 	Item       int64
 	Answer     string
 	Event      GoalEvent
+	// From is the host a moved worker left, on rehost.
+	From string `json:",omitempty"`
 }
 
 func (s *Store) remoteWork(id string) (RemoteAssignment, error) {
@@ -500,6 +502,11 @@ func (c *Core) WorkReceive(m WorkMessage) error {
 			return err
 		}
 		return nil
+	case "rehost":
+		if w.Origin != c.SelfName() || w.Host == "" || m.From == "" {
+			return errors.New("invalid work rehost")
+		}
+		return c.rehostWork(w.Assignment.ID, RemoteKey(m.From, w.Worker), RemoteKey(w.Host, w.Worker))
 	case "accepted":
 		existing, err := c.Store.remoteWork(w.Assignment.ID)
 		if err != nil {

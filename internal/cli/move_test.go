@@ -85,7 +85,7 @@ func moveAndCheck(t *testing.T, cloned bool) {
 		t.Fatal(err)
 	}
 	ended.Parent = parent
-	pack, err := packMove(ended)
+	pack, err := packMove(ended, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
