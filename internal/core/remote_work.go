@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,9 @@ func (c *Core) remoteOwner(session string) (RemoteAssignment, error) {
 }
 
 func (c *Core) queueWork(host string, m WorkMessage) error { return c.Relay(host, RelayWork, m) }
+
+// LocalKey is key as this host names it: a session of this host loses its host's name.
+func (c *Core) LocalKey(key string) string { return c.localKey(key) }
 
 func (c *Core) localKey(key string) string {
 	if host, session, ok := SplitRemote(key); ok && host == c.SelfName() {
@@ -570,4 +574,26 @@ func (c *Core) WorkReceive(m WorkMessage) error {
 		return err
 	}
 	return fmt.Errorf("unknown work operation %q", m.Op)
+}
+
+// Spawner is the session that spawned session, as another host names it: its lineage parent, else recorded.
+func (c *Core) Spawner(session, recorded string) (string, error) {
+	lin, err := c.Store.Lineage()
+	if err != nil {
+		return "", err
+	}
+	parent := cmp.Or(lin.Parent[session], recorded)
+	if _, _, remote := SplitRemote(parent); parent == "" || remote {
+		return parent, nil
+	}
+	return RemoteKey(c.SelfName(), parent), nil
+}
+
+// Arrived records that parent, as the host session came from names it, spawned session, and returns parent as this host names it.
+func (c *Core) Arrived(session, parent string) (string, error) {
+	parent = c.localKey(parent)
+	if parent == "" || session == "" || parent == session {
+		return parent, nil
+	}
+	return parent, c.Store.Link(session, parent)
 }

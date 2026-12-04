@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -417,8 +418,8 @@ func (b *Board) addRemotes(boards []RemoteBoard, parents map[string]string, item
 	for _, r := range boards {
 		for _, s := range r.Sessions {
 			s.Remote = r.Host
-			if s.Project != "" && s.Project != s.Key() {
-				parents[sessionOn(r.Host, s.Key())] = sessionOn(r.Host, s.Project)
+			if up := cmp.Or(s.Parent, s.Project); up != "" && up != s.Key() {
+				parents[sessionOn(r.Host, s.Key())] = qualifyFrom(b.self, r.Host, up)
 			}
 			b.Sessions = append(b.Sessions, s)
 		}

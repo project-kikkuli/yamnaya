@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,10 +43,14 @@ func remoteCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c := exec.Command(sshBin(), append(sshArgs(host), remoteCommand(args[1:]))...)
+			rest, err := withSpawner(args[1:])
+			if err != nil {
+				return err
+			}
+			c := exec.Command(sshBin(), append(sshArgs(host), remoteCommand(rest))...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
-				c = (&remoteHosts{ssh: sshBin()}).Attach(host, args[1:]...)
+				c = (&remoteHosts{ssh: sshBin()}).Attach(host, rest...)
 			}
 			err = c.Run()
 			exit, exited := err.(*exec.ExitError)
@@ -68,6 +74,30 @@ func remoteCmd() *cobra.Command {
 	}
 	cmd.AddCommand(remoteInstallCmd(), remoteForgetCmd(), remoteRenameCmd(), remoteRepairCmd())
 	return cmd
+}
+
+// withSpawner has a remote ym new record the session running it here as its spawner, which that host cannot see.
+func withSpawner(args []string) ([]string, error) {
+	if len(args) == 0 || args[0] != "new" || slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--"+spawnedByFlag) }) {
+		return args, nil
+	}
+	path, err := core.DefaultStorePath()
+	if err != nil {
+		return nil, err
+	}
+	c, err := Wire(path)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Store.Close()
+	cl, err := c.Calling(os.Getpid(), os.Getenv)
+	if errors.Is(err, core.ErrNotFound) || cl.Session == "" {
+		return args, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{args[0], "--" + spawnedByFlag + "=" + core.RemoteKey(c.SelfName(), cl.Session)}, args[1:]...), nil
 }
 
 // sshTarget is what ssh should connect to for ref: the host a @nickname stands for, anything else as written.

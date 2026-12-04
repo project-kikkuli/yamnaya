@@ -299,6 +299,8 @@ type Board struct {
 
 	parents map[string]string
 	lin     Lineage
+	// self is this host's name, which other hosts put on the ids of its sessions.
+	self string
 	// throttle is the owner's throttle as the board was read.
 	throttle pressure.Throttle
 	// moved maps each live process's session that continued under another id to the session carrying it now.
@@ -386,7 +388,7 @@ func (b Board) ParentOf(key string) string {
 	if s, ok := b.Session(key); ok {
 		if s.Remote != "" {
 			if s.Parent != "" {
-				return RemoteKey(s.Remote, s.Parent)
+				return qualifyFrom(b.self, s.Remote, s.Parent)
 			}
 			return ""
 		}
@@ -458,7 +460,7 @@ func terminals(procs []proc.Proc) uint64 {
 
 // Board reads every session, groups sessions into projects and lists what needs the owner.
 func (c *Core) Board() (Board, error) {
-	b := Board{At: c.now()}
+	b := Board{At: c.now(), self: c.SelfName()}
 	var pendingErr error
 	b.PendingLaunches, pendingErr = c.Store.PendingLaunches()
 	if pendingErr != nil {
@@ -633,7 +635,10 @@ func (c *Core) Board() (Board, error) {
 	for _, d := range dormant {
 		key := sessionOn(d.Remote, d.ID())
 		if _, ok := parents[key]; !ok && d.Parent != "" && d.Parent != d.ID() {
-			parents[key] = sessionOn(d.Remote, d.Parent)
+			parents[key] = d.Parent
+			if d.Remote != "" {
+				parents[key] = qualifyFrom(b.self, d.Remote, d.Parent)
+			}
 		}
 	}
 	opened, err := c.Store.Opened()

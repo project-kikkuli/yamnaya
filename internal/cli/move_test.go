@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/harness/claude"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
 )
@@ -75,6 +76,14 @@ func moveAndCheck(t *testing.T, cloned bool) {
 	}
 	ended, _ := from.records.Find(rec.Key)
 	ended.Arrival = "token"
+	if err := from.core.Store.Link("s1", "its-manager"); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := from.core.Spawner("s1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended.Parent = parent
 	pack, err := packMove(ended)
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +102,9 @@ func moveAndCheck(t *testing.T, cloned bool) {
 		t.Fatal(err)
 	}
 
+	if lin, err := to.core.Store.Lineage(); err != nil || lin.Parent["s1"] != core.RemoteKey(from.core.SelfName(), "its-manager") {
+		t.Errorf("arrived with spawner %q %v, want its manager on the host it left", lin.Parent["s1"], err)
+	}
 	moved := filepath.Join(there, "dev", "repo-wt-task")
 	if out, err := exec.Command("git", "-C", filepath.Join(there, "dev", "repo"), "worktree", "list").Output(); err != nil || !strings.Contains(string(out), moved) {
 		t.Errorf("%s is no worktree of a clone at the same place under home: %s %v", moved, out, err)

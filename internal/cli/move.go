@@ -57,7 +57,11 @@ func (l launcher) Move(ref, host string, say func(string)) (string, error) {
 		return "", err
 	}
 	rec.Arrival = fmt.Sprintf("%x", time.Now().UnixNano())
-	pack, err := packMove(rec)
+	carried := rec
+	if carried.Parent, err = l.core.Spawner(rec.Session, rec.Parent); err != nil {
+		return "", err
+	}
+	pack, err := packMove(carried)
 	if err != nil {
 		return "", fmt.Errorf("%s ended here with its work kept, but ym could not pack it for %s, so ym revive %s resumes it here: %w", rec.Key, host, rec.Key, err)
 	}
@@ -425,6 +429,9 @@ func (l launcher) arrive(dir string) (string, error) {
 		if err := core.CloneRepo(m.Origin, filepath.Dir(rec.Worktree.GitDir)); err != nil {
 			return "", fmt.Errorf("%s: %w", rec.Key, err)
 		}
+	}
+	if rec.Parent, err = l.core.Arrived(rec.Session, rec.Parent); err != nil {
+		return "", err
 	}
 	rec.Moved, rec.Adopted, rec.Landed = "", false, time.Now()
 	rec.Running, rec.Revive, rec.NativePID, rec.Seen, rec.Killed, rec.OwnStop = false, false, 0, time.Time{}, time.Time{}, false

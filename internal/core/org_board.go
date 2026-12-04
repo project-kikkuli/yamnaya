@@ -113,7 +113,7 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 			}
 			continue
 		}
-		if m, ok := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); ok && m.Session != s.Key() {
+		if m, _ := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); m.ID != "" && m.Session != s.Key() {
 			agents[m.ID] = append(agents[m.ID], s)
 		}
 	}
@@ -143,19 +143,24 @@ func (c *Core) tree(b *Board, o Org, feeds map[string]Feed) error {
 			p.Manager = o.Goals[v.Goal].ManagerID
 			continue
 		}
-		if m, ok := o.ManagerOf(sessionOn(ProjectHost(*p), p.Key)); ok {
+		root := p.Key
+		if host := ProjectHost(*p); host != "" {
+			root = qualifyFrom(b.self, host, root)
+		}
+		if m, ok := o.ManagerOf(root); ok {
 			b.Projects[i].Manager = m.ID
 			continue
 		}
+		// A manager whose goal ended still spawned its sessions, so they never count as the owner's.
 		for _, s := range b.Projects[i].Sessions {
-			if m, ok := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); ok {
+			if m, _ := o.Managed(sessionOn(s.Remote, s.Key()), b.parents); m.ID != "" {
 				b.Projects[i].Manager = m.ID
 				break
 			}
 		}
 		if b.Projects[i].Manager == "" {
 			for _, d := range b.Projects[i].Dormant {
-				if m, ok := o.Managed(sessionOn(d.Remote, d.ID()), b.parents); ok {
+				if m, _ := o.Managed(sessionOn(d.Remote, d.ID()), b.parents); m.ID != "" {
 					b.Projects[i].Manager = m.ID
 					break
 				}

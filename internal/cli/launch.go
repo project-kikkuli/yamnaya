@@ -600,7 +600,7 @@ func (l launcher) await(rec launch.Record) (launch.Record, error) {
 
 func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var useCodex bool
-	var repo, slug, selected, source, host string
+	var repo, slug, selected, source, host, spawnedBy string
 	var src core.RepoSource
 	cmd := &cobra.Command{
 		Use:   "new [--codex] [--repo NAME|PATH] [--slug S] <prompt>",
@@ -634,7 +634,9 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 			if err != nil {
 				return err
 			}
-			if c, err := e.caller(); err == nil {
+			if spawnedBy != "" {
+				n.Parent = e.core.LocalKey(spawnedBy)
+			} else if c, err := e.caller(); err == nil {
 				n.Parent = c.Session
 			} else if !errors.Is(err, core.ErrNotFound) {
 				return err
@@ -658,8 +660,12 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 	cmd.Flags().StringVar(&host, "host", "", "host to launch on, owner for the host the owner sits at (default: the board's selected host)")
 	cmd.Flags().StringVar(&source, "source", "", "stable work identity for idempotent launch replay")
 	cmd.Flags().StringVar(&slug, "slug", "", "worktree and branch name (default: from the prompt)")
+	cmd.Flags().StringVar(&spawnedBy, spawnedByFlag, "", "the host-qualified session that asked ym remote for this launch")
+	_ = cmd.Flags().MarkHidden(spawnedByFlag)
 	return cmd
 }
+
+const spawnedByFlag = "spawned-by"
 
 func printLaunch(w io.Writer, rec launch.Record, name, socket string) {
 	id := "id pending"
