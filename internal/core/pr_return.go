@@ -161,7 +161,11 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 			return "", fmt.Errorf("recorded goal manager %s no longer exists", owner.Manager)
 		}
 		if g, ok := o.Goals[m.GoalID]; ok && g.Ended() {
-			m, err = c.ReopenGoal(m.ID)
+			if g.State == GoalDone && !g.Archive() {
+				err = c.Store.ResumeGoal(g.ID, fmt.Sprintf("pr-feedback:%s:%d", p.URL, c.now().UnixNano()), text, c.now())
+			} else {
+				m, err = c.ReopenGoal(m.ID)
+			}
 			if err != nil {
 				return "", err
 			}

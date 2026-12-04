@@ -125,6 +125,9 @@ func TestHistoricalPROwnerBackfillsItsOriginalRemoteHost(t *testing.T) {
 	f := newFleet(t)
 	w := f.a
 	g, m := w.goal(t, "vaccinations", "/repo/widgets")
+	if err := w.core.Store.RecordHost("b", w.clock); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.core.Store.RenameHost("b", "six"); err != nil {
 		t.Fatal(err)
 	}
