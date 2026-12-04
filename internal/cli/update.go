@@ -196,72 +196,71 @@ does on a host; a running board and ym serve notice their executable changed and
 
 // writable fails, naming the path, unless ym update can put a new file beside target and rename it over target.
 func writable(target string) error {
-	probe := target + ".new"
-	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	f, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".probe-*")
 	if err != nil {
 		return fmt.Errorf("ym update cannot replace the running ym %s: its directory %s is not writable: %w", target, filepath.Dir(target), err)
 	}
-	f.Close()
-	return os.Remove(probe)
+	defer os.Remove(f.Name())
+	return f.Close()
 }
 
-// replaceBinary copies bin to path.new beside path and renames it over path, so path is always a whole ym; with backup, the ym
-// at path is first linked, or else copied, to path.bak. A missing path is simply created.
+// replaceBinary publishes a complete private copy of bin, preserving the previous executable when requested.
 func replaceBinary(bin, path string, backup bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	next := path + ".new"
-	if err := copyFile(bin, next); err != nil {
-		os.Remove(next)
-		return fmt.Errorf("cannot write %s: %w", next, err)
+	next, err := stageBinary(bin, path)
+	if err != nil {
+		return fmt.Errorf("cannot stage %s: %w", path, err)
 	}
+	defer os.Remove(next)
 	if backup {
 		bak := path + ".bak"
-		if err := os.Remove(bak); err != nil && !os.IsNotExist(err) {
-			os.Remove(next)
-			return fmt.Errorf("cannot replace the backup %s: %w", bak, err)
-		}
 		if _, err := os.Stat(path); err == nil {
-			if err := os.Link(path, bak); err != nil {
-				if err := copyFile(path, bak); err != nil {
-					os.Remove(next)
-					return fmt.Errorf("cannot back up %s to %s: %w", path, bak, err)
-				}
+			previous, err := stageBinary(path, bak)
+			if err != nil {
+				return fmt.Errorf("cannot back up %s to %s: %w", path, bak, err)
+			}
+			defer os.Remove(previous)
+			if err := os.Rename(previous, bak); err != nil {
+				return fmt.Errorf("cannot replace the backup %s: %w", bak, err)
 			}
 		}
 	}
 	if err := os.Rename(next, path); err != nil {
-		os.Remove(next)
 		return fmt.Errorf("cannot replace %s: %w", path, err)
 	}
 	return nil
 }
 
-// copyFile writes src's bytes to dst, mode 755, synced to disk.
-func copyFile(src, dst string) error {
+func stageBinary(src, target string) (name string, err error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	f, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".new-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := io.Copy(f, in); err != nil {
+	name = f.Name()
+	defer func() {
 		f.Close()
-		return err
+		if err != nil {
+			os.Remove(f.Name())
+		}
+	}()
+	if _, err := io.Copy(f, in); err != nil {
+		return "", err
 	}
 	if err := f.Chmod(0o755); err != nil {
-		f.Close()
-		return err
+		return "", err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+		return "", err
 	}
-	return f.Close()
+	err = f.Close()
+	return name, err
 }
 
 // installedPath is where go install puts ym, given go env GOBIN GOPATH.
