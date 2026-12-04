@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -476,7 +477,11 @@ func (c *Core) queue(b *Board, o Org, asks map[string][]Item) error {
 	extra, b.Later = attachMergeAsks(extra, b.Later, asks, statuses, dismissed)
 	b.Needs = append(extra, b.Needs...)
 	b.Needs, b.Later = dropAskedReviews(b.Needs, b.Later)
-	return c.attachPROwners(b, statuses, managers)
+	if err := c.attachPROwners(b, statuses, managers); err != nil {
+		return err
+	}
+	b.Needs = slices.DeleteFunc(b.Needs, func(n Need) bool { return n.PR != nil && n.PROwner == nil && n.Conflicting() })
+	return nil
 }
 
 // DismissKeys are what clearing the need records: one per open thread for a document, so its row stays hidden while threads

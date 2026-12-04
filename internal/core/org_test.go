@@ -481,7 +481,7 @@ func TestGreenPullRequestsGoToTheOwnerOnlyWhereNoManagerMayMerge(t *testing.T) {
 		{name: "failing check though GitHub calls it clean", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Failed = 1 }},
 		{name: "failing check under a live session", repo: "widgets", kind: "self", status: func(st *PRStatus) { st.Failed = 1 }},
 		{name: "failing check, manager cleared", repo: "gateway", kind: "goal", status: func(st *PRStatus) { st.Failed = 1 }},
-		{name: "conflicted", repo: "widgets", kind: "authored", wantQueue: true, status: func(st *PRStatus) { st.Merge.Mergeable = "CONFLICTING"; st.Merge.MergeState = "DIRTY" }},
+		{name: "conflicted", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Merge.Mergeable = "CONFLICTING"; st.Merge.MergeState = "DIRTY" }},
 		{name: "no review decision", repo: "widgets", kind: "authored", status: func(st *PRStatus) { st.Review = "" }},
 		{name: "no review decision, manager cleared", repo: "gateway", kind: "goal", status: func(st *PRStatus) { st.Review = "" }, wantNotified: true},
 		{name: "read too long ago", repo: "widgets", kind: "self", status: func(st *PRStatus) { st.Fetched = st.Fetched.Add(-prMergeFresh) }},

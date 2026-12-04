@@ -335,3 +335,55 @@ func TestReturningAnExitedStandaloneCreatorResumesWithThePRFeedback(t *testing.T
 		}
 	}
 }
+
+func TestNewConflictTasksRequireARecordedAgentOrGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner  string
+		review, want bool
+	}{
+		{name: "known creator", owner: "creator", want: true},
+		{name: "known goal", owner: "goal", want: true},
+		{name: "unknown owner"},
+		{name: "existing review without owner", review: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newOrgWorld(t)
+			st := readyStatus(w)
+			st.Head = "fix"
+			st.Merge.Mergeable = "CONFLICTING"
+			st.Merge.MergeState = "DIRTY"
+			if err := w.core.Store.SavePRStatus(askedPR, st); err != nil {
+				t.Fatal(err)
+			}
+			if tc.review {
+				if err := w.core.Store.SyncReviews([]ReviewRequest{{URL: askedPR, Updated: "review-version"}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := w.core.Store.SyncAuthored(map[string]string{askedPR: "fix"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch tc.owner {
+			case "creator":
+				w.spawn("writer", "")
+				w.set("writer", func(s *Session) {
+					s.PRs = []PR{{URL: askedPR, Repo: "acme/repo", Number: 5}}
+					s.Pushes = []PRBranch{{Repo: "acme/repo", Head: "fix"}}
+				})
+			case "goal":
+				g, _ := w.goal(t, "ship fix", "/repo/widgets")
+				if _, _, err := w.core.RecordGoalEvent(g.ID, EventPROpened, "opened "+askedPR, g.ID+":pr:"+askedPR); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows := rowsOf(w.board(t).Needs, askedPR)
+			if (len(rows) > 0) != tc.want {
+				t.Fatalf("rows %+v want visible %v", rows, tc.want)
+			}
+			if len(rows) > 0 && tc.owner != "" && rows[0].PROwner == nil {
+				t.Fatal("owner not attached")
+			}
+		})
+	}
+}

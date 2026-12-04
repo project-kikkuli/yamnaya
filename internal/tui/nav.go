@@ -98,6 +98,10 @@ func (m Model) reply(r row) (tea.Model, tea.Cmd) {
 		m.inLabel = n.PullRequest().URL
 		return m, nil
 	}
+	if r.need != nil && r.need.PullRequest() != nil && r.need.PROwner == nil && r.item == nil {
+		m.message = "no recorded agent or goal owns " + r.need.PullRequest().URL
+		return m, nil
+	}
 	if r.item != nil && r.item.State == core.ItemOpen {
 		m.startInput(inAnswer, r.item.Key(), "", r.item.Rec, true)
 		m.inLabel = r.item.ID

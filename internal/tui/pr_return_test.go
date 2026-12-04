@@ -51,3 +51,22 @@ func TestReplyKeyReturnsConflictsAndComposesOtherPRFeedback(t *testing.T) {
 		})
 	}
 }
+
+func TestReplyOnAnUnownedPRExplainsTheMissingOwnership(t *testing.T) {
+	for _, review := range []bool{false, true} {
+		t.Run(map[bool]string{false: "merge", true: "review"}[review], func(t *testing.T) {
+			m := New(&core.Core{})
+			url := "https://github.com/acme/repo/pull/7"
+			n := core.Need{PR: &core.PR{URL: url}}
+			if review {
+				n.PR = nil
+				n.Review = &core.ReviewRequest{URL: url}
+			}
+			next, cmd := m.reply(row{need: &n})
+			got := next.(Model)
+			if cmd != nil || got.mode == modeInput || got.message != "no recorded agent or goal owns "+url {
+				t.Fatalf("reply %+v", got.message)
+			}
+		})
+	}
+}
