@@ -1409,7 +1409,7 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
                 view; needs ym running inside tmux
    x            dismiss the item with a reason; on a stuck goal, a merge, a review or a doc ask, clear it from the queue; on a done goal, clear it
                 from the goal tree
-   a            do what the row's check mark says: go ahead, answer with its rec, or merge your own PR
+   a            do what the row's check mark says: go ahead, answer with its rec, merge your own PR, or approve a run on your host
    l            later: 1h, tonight or tomorrow; the row returns on its own
    f , .        rank the row: to the top, up, down; your rank beats a chief's
    u            reopen a snoozed item (detail)

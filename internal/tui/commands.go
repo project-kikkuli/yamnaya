@@ -40,6 +40,7 @@ var Commands = map[string]string{
 	"ym update":           "Y",
 	"ym item answer":      "r",
 	"ym item go":          "g",
+	"ym item approve":     "a",
 	"ym item dismiss":     "x",
 	"ym item snooze":      "l",
 	"ym item rank":        "f",
