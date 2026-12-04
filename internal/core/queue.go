@@ -605,6 +605,8 @@ func reviewMinutes(additions, deletions int) int {
 // Minutes is the row's time to do, zero when nothing honest can be said.
 func (n Need) Minutes() int {
 	switch {
+	case n.Review != nil:
+		return reviewMinutes(n.Review.Additions, n.Review.Deletions)
 	case n.HeldPR != nil && n.HeldPR.Status != nil && n.HeldPR.Status.Foreign():
 		return reviewMinutes(n.HeldPR.Status.Merge.Additions, n.HeldPR.Status.Merge.Deletions)
 	case n.HeldPR != nil && n.Item.Minutes == 0:
@@ -637,8 +639,6 @@ func (n Need) Minutes() int {
 		if st := n.PR.Status; st != nil {
 			return reviewMinutes(st.Merge.Additions, st.Merge.Deletions)
 		}
-	case n.Review != nil:
-		return reviewMinutes(n.Review.Additions, n.Review.Deletions)
 	case n.Session != nil:
 		return 1
 	}
@@ -791,6 +791,8 @@ func (n Need) Verb() string {
 	}
 
 	switch {
+	case n.Review != nil:
+		return "rev"
 	case n.HeldPR != nil:
 		if n.HeldPR.Status != nil && n.HeldPR.Status.Foreign() {
 			return "rev"
@@ -814,8 +816,6 @@ func (n Need) Verb() string {
 		if n.mergeable() {
 			return "mrg"
 		}
-		return "rev"
-	case n.Review != nil:
 		return "rev"
 	case n.Doc != nil:
 		return "doc"

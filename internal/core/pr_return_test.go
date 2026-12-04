@@ -376,3 +376,15 @@ func TestConflictingPRsNeverRequireTheOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusAttachmentPreservesReviewRequestSemantics(t *testing.T) {
+	for _, author := range []string{"me", "teammate"} {
+		t.Run(author, func(t *testing.T) {
+			st := PRStatus{State: "OPEN", Merge: PRMergeFacts{Author: author, Viewer: "me", Additions: 100}}
+			n := Need{Review: &ReviewRequest{URL: askedPR, Additions: 100}, HeldPR: &PR{URL: askedPR, Status: &st}}
+			if n.Minutes() != 10 || n.Verb() != "rev" || n.Check() != CheckNone {
+				t.Fatalf("review semantics changed: minutes=%d verb=%s check=%v", n.Minutes(), n.Verb(), n.Check())
+			}
+		})
+	}
+}
