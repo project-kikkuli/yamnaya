@@ -31,6 +31,8 @@ const (
 	autoHandoff = 5 * time.Minute
 	// autoFall is how far, as a share of the disk, free space must drop below what the last pass left before a low disk retries.
 	autoFall = 0.01
+	// autoWorktreeIdle is how long a worktree's HEAD, index and reflog go untouched before a pass may remove it.
+	autoWorktreeIdle = time.Hour
 	// autoBuildIdle is how long a build output goes unchanged before a pass removes it.
 	autoBuildIdle = 3 * 24 * time.Hour
 	// autoShown is how many freed and refused things the owner item names.
@@ -43,6 +45,8 @@ type autoConfig struct {
 	Free      float64       `json:"free,omitempty"`
 	Every     time.Duration `json:"every,omitempty"`
 	BuildIdle time.Duration `json:"build_idle,omitempty"`
+	// WorktreeIdle is how long a worktree's HEAD, index and reflog go untouched before a pass may remove it.
+	WorktreeIdle time.Duration `json:"worktree_idle,omitempty"`
 }
 
 func autoConfigPath(dir string) string { return filepath.Join(dir, "disk-auto.json") }
@@ -58,6 +62,7 @@ func readAutoConfig(dir string) autoConfig {
 	c.Free = cmp.Or(c.Free, autoFree)
 	c.Every = cmp.Or(c.Every, autoEvery)
 	c.BuildIdle = cmp.Or(c.BuildIdle, autoBuildIdle)
+	c.WorktreeIdle = cmp.Or(c.WorktreeIdle, autoWorktreeIdle)
 	return c
 }
 
@@ -77,7 +82,7 @@ func (c autoConfig) String() string {
 	if c.Off {
 		return "automatic pass: off"
 	}
-	return fmt.Sprintf("automatic pass: on, below %.0f%% free and every %v; build outputs go after %v unchanged", c.Free*100, c.Every, c.BuildIdle)
+	return fmt.Sprintf("automatic pass: on, below %.0f%% free and every %v; worktrees go after %v untouched, build outputs after %v unchanged", c.Free*100, c.Every, c.WorktreeIdle, c.BuildIdle)
 }
 
 // autoSummary is what the last automatic pass freed and refused, the largest of each by name. Freed is the free space the
@@ -233,16 +238,17 @@ var conditions = map[string]string{
 
 // deadWorktrees is the automatic pass's worktree step: gc reaping only linked worktrees that are clean, have every commit on a remote
 // just fetched, and that no process, pane, live session or goal holds, whatever their idle time.
-func (l launcher) deadWorktrees(repos []string, e disk.Env, referenced func(string) bool) disk.Step {
+func (l launcher) deadWorktrees(repos []string, e disk.Env, idle time.Duration, referenced func(string) bool) disk.Step {
 	return disk.Step{Name: "dead worktrees", Tier: 1, Run: func(context.Context) disk.Report {
-		swept, _ := l.gcWith(repos, e.Dry, true, launch.Policy{Strict: true, Held: e.Holders, Referenced: referenced})
+		policy := launch.Policy{Strict: true, Idle: idle, Held: e.Holders, Referenced: referenced, Sessions: l.sessionPaths}
+		swept, _ := l.gcWith(repos, e.Dry, true, policy)
 		var r disk.Report
 		var errs []error
 		for _, s := range swept {
 			for _, t := range s.Trees {
 				if t.Keep == "" {
 					r.Freed += t.Size
-					r.Items = append(r.Items, disk.Item{Path: t.Path, Bytes: t.Size, Rule: t.Why})
+					r.Items = append(r.Items, disk.Item{Path: t.Path, Bytes: t.Size, Rule: fmt.Sprintf("%s; branch %q at %s", t.Why, cmp.Or(t.Branch, "detached HEAD"), t.Head)})
 				} else {
 					r.Items = append(r.Items, disk.Item{Path: t.Path, Bytes: t.Size, Kept: strings.TrimSpace(conditions[t.Keep] + " " + t.Keep + ": " + t.Why)})
 				}
@@ -301,16 +307,31 @@ func namedBy(names ...func(string) bool) func(string) bool {
 	}
 }
 
-// goalNames reports whether a live goal's row, as ym goal list --all --full shows it, names a worktree by its path or directory name.
-func goalNames(c *core.Core) func(string) bool {
-	b, err := c.Board()
+// sessionPaths are the worktrees of the sessions ym has not landed, read afresh.
+func (l launcher) sessionPaths() ([]string, error) {
+	recs, err := l.records.All()
 	if err != nil {
-		return func(string) bool { return true }
+		return nil, err
 	}
-	raw, _ := json.Marshal(titled(treeRows(b, ""), true))
-	text := string(raw)
+	var out []string
+	for _, rec := range recs {
+		if !rec.IsLanded() {
+			out = append(out, rec.Worktree.Path, rec.PreviousWorktree.Path)
+		}
+	}
+	return out, nil
+}
+
+// goalNames reports whether a live goal's row, as ym goal list --all --full shows it, names a thing by its path or base name, reading
+// the goals afresh each time; when they cannot be read, every thing counts as named.
+func goalNames(c *core.Core) func(string) bool {
 	return func(path string) bool {
-		return strings.Contains(text, path) || strings.Contains(text, filepath.Base(path))
+		b, err := c.Board()
+		if err != nil {
+			return true
+		}
+		raw, _ := json.Marshal(titled(treeRows(b, ""), true))
+		return strings.Contains(string(raw), path) || strings.Contains(string(raw), filepath.Base(path))
 	}
 }
 
@@ -327,11 +348,12 @@ func liveNames(recs []launch.Record) func(string) bool {
 
 func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "auto [--on|--off] [--free PCT] [--every DURATION] [--build-idle DURATION]",
+		Use:   "auto [--on|--off] [--free PCT] [--every DURATION] [--worktree-idle DURATION] [--build-idle DURATION]",
 		Short: "Show or set when ym serve runs its automatic pass, which frees only what is provably dead",
 		Long: "ym serve starts an automatic pass when a watched filesystem has under --free percent free, retrying hourly while it stays low, and at least every " +
 			"--every. It removes linked worktrees, never a main checkout, that git status shows clean, that have every commit on a remote fetched just before, " +
-			"and that no process, tmux pane, live session or goal holds; git-ignored cargo target dirs and terraform providers unchanged for --build-idle and " +
+			"whose HEAD, index and reflog went --worktree-idle untouched, and that no process, tmux pane, live session at, above, below or nesting it, or goal " +
+			"holds, all asked again just before each removal; git-ignored cargo target dirs and terraform providers unchanged for --build-idle and " +
 			"held by no process; Docker's stopped containers, dangling images and build cache; snapshots of Android virtual " +
 			"devices no emulator runs and no live session names, and such devices unused for 7 days; and, while short of --free, the regenerable caches. " +
 			"Each pass logs what it freed and refused to disk-auto.log in the state dir, sizes as du sees them, and the free space it gained as statfs sees it. " +
@@ -341,6 +363,7 @@ func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 	on := cmd.Flags().Bool("on", false, "run automatic passes")
 	off := cmd.Flags().Bool("off", false, "run no automatic pass")
 	free := cmd.Flags().Float64("free", 0, "percent free below which a pass starts and towards which it frees caches")
+	worktreeIdle := cmd.Flags().Duration("worktree-idle", 0, "how long a worktree's HEAD, index and reflog go untouched before a pass may remove it, at least 1m")
 	buildIdle := cmd.Flags().Duration("build-idle", 0, "how long a cargo target dir or terraform providers dir goes unchanged before a pass removes it, at least 1h")
 	every := cmd.Flags().Duration("every", 0, "the longest time between passes, at least 1h")
 	cmd.RunE = with(func(e *env, cmd *cobra.Command, args []string) error {
@@ -354,8 +377,10 @@ func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			return errors.New("--every must be at least 1h")
 		case cmd.Flags().Changed("build-idle") && *buildIdle < time.Hour:
 			return errors.New("--build-idle must be at least 1h")
+		case cmd.Flags().Changed("worktree-idle") && *worktreeIdle < time.Minute:
+			return errors.New("--worktree-idle must be at least 1m")
 		}
-		if *on || *off || cmd.Flags().Changed("free") || cmd.Flags().Changed("every") || cmd.Flags().Changed("build-idle") {
+		if *on || *off || cmd.Flags().Changed("free") || cmd.Flags().Changed("every") || cmd.Flags().Changed("build-idle") || cmd.Flags().Changed("worktree-idle") {
 			c.Off = *off || c.Off && !*on
 			if cmd.Flags().Changed("free") {
 				c.Free = *free / 100
@@ -365,6 +390,9 @@ func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			}
 			if cmd.Flags().Changed("build-idle") {
 				c.BuildIdle = *buildIdle
+			}
+			if cmd.Flags().Changed("worktree-idle") {
+				c.WorktreeIdle = *worktreeIdle
 			}
 			if err := c.save(e.core.StateDir); err != nil {
 				return err

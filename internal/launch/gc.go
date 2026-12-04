@@ -46,6 +46,8 @@ type Policy struct {
 	Strict bool
 	// Referenced reports whether a goal names a worktree, which keeps it.
 	Referenced func(path string) bool
+	// Sessions reads the paths of live sessions afresh; under Strict one at, above, below or nesting a worktree keeps it.
+	Sessions func() ([]string, error)
 }
 
 // Sweep is what gc decided about one linked worktree: Keep is empty when it removes it.
@@ -258,6 +260,9 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 		}
 		sw := Sweep{Path: w.path, Branch: w.branch, Head: Head(w.path), User: Inside(w.path, cwds)}
 		idle, local := now.Sub(touched(w.path)), 0
+		if p.Strict {
+			idle = now.Sub(activity(w.path))
+		}
 		sw.Idle = idle
 		status, err := look(w.path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 		if err == nil {
@@ -281,9 +286,15 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 			sw.Keep, sw.Why = KeepFailing, err.Error()
 		default:
 			sw.Keep, sw.Why = Keep(status != "", local, idle, p.Idle, sw.User)
+			if sw.Keep == KeepActive && p.Strict {
+				sw.Why = recent(idle)
+			}
 		}
 		if sw.Keep == "" && slices.Contains(p.Recorded, w.path) {
 			sw.Keep, sw.Why = KeepRecord, "its session is not landed"
+		}
+		if sw.Keep == "" && p.Strict {
+			sw.Keep, sw.Why = liveSession(w.path, p)
 		}
 		if sw.Keep == "" && p.Referenced != nil && p.Referenced(w.path) {
 			sw.Keep, sw.Why = KeepGoal, "a goal names it"
@@ -315,6 +326,9 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 		}
 		if sw.Pinned() || sizes && (sw.Keep == "" || sw.Keep == KeepDirty || sw.Keep == KeepLocal) {
 			sw.Size = Size(w.path)
+		}
+		if sw.Keep == "" && !dry && p.Strict {
+			sw.Keep, sw.Why = strictRecheck(w.path, now, p)
 		}
 		if sw.Keep == "" && !dry {
 			if keep, why, err := removeWorktree(root, w.path, sw.PR > 0, p); err != nil {
@@ -364,6 +378,84 @@ func GCWith(root string, now time.Time, cwds []string, q *Squash, own *Owned, dr
 		s.Branches = append(s.Branches, b)
 	}
 	return s, nil
+}
+
+// activity is the newest change to the worktree at path counting its index too, which an agent's git add or commit rewrites.
+func activity(path string) time.Time {
+	at := touched(path)
+	if admin, err := look(path, "rev-parse", "--absolute-git-dir"); err == nil {
+		if fi, err := os.Stat(filepath.Join(admin, "index")); err == nil && fi.ModTime().After(at) {
+			at = fi.ModTime()
+		}
+	}
+	return at
+}
+
+func recent(age time.Duration) string {
+	return "recent activity " + max(age, 0).Round(time.Minute).String() + " ago"
+}
+
+// liveSession keeps a worktree a live session works at, above, below or beside as a nested worktree named parent-wt-child, where the
+// parent is a linked worktree itself.
+func liveSession(path string, p Policy) (string, string) {
+	if p.Sessions == nil {
+		return "", ""
+	}
+	live, err := p.Sessions()
+	if err != nil {
+		return KeepFailing, "cannot read live sessions: " + err.Error()
+	}
+	sep := string(filepath.Separator)
+	for _, l := range live {
+		if l != "" && (l == path || strings.HasPrefix(path, l+sep) || strings.HasPrefix(l, path+sep) || strings.HasPrefix(path, l+"-wt-") && !mainCheckout(l) || strings.HasPrefix(l, path+"-wt-")) {
+			return KeepRecord, "a live session works in " + l
+		}
+	}
+	return "", ""
+}
+
+// mainCheckout reports whether path holds a repository's own .git directory, whose worktrees all share its name as a prefix.
+func mainCheckout(path string) bool {
+	fi, err := os.Stat(filepath.Join(path, ".git"))
+	return err == nil && fi.IsDir()
+}
+
+// strictRecheck asks again, just before a strict removal, everything the scan decided on: clean, every commit on the refs this pass
+// fetched, no recent activity, and no process, live session or goal holding it.
+func strictRecheck(path string, now time.Time, p Policy) (string, string) {
+	status, err := look(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
+	if err != nil {
+		return KeepFailing, err.Error()
+	}
+	if status != "" {
+		return KeepDirty, "has uncommitted or untracked changes"
+	}
+	local, err := look(path, "rev-list", "--count", "HEAD", "--not", "--remotes")
+	if err != nil {
+		return KeepFailing, err.Error()
+	}
+	if local != "0" {
+		return KeepLocal, local + " commits on no remote"
+	}
+	if age := now.Sub(activity(path)); age < p.Idle {
+		return KeepActive, recent(age)
+	}
+	if p.Fresh != nil {
+		held, err := p.Fresh()
+		if err != nil {
+			return KeepFailing, "cannot read what is in use: " + err.Error()
+		}
+		if user := Inside(path, held); user != "" {
+			return KeepInUse, "a process works in " + user
+		}
+	}
+	if keep, why := liveSession(path, p); keep != "" {
+		return keep, why
+	}
+	if p.Referenced != nil && p.Referenced(path) {
+		return KeepGoal, "a goal names it"
+	}
+	return "", ""
 }
 
 // submoduleRefusal is how git refuses a worktree whose only obstacle --force may lift is its submodules. It refuses that before
