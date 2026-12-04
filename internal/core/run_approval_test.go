@@ -49,11 +49,12 @@ func TestAnApprovedRunRunsExactlyItsBlockOnTheOwnersHostAndAnswersTheFiler(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.b.core.Dismiss(f.b.board(t), rejected.Key(), "not before the freeze lifts"); err != nil {
+	back, _, err := f.b.core.Dismiss(f.b.board(t), rejected.Key(), "not before the freeze lifts")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.b.core.Inbox(m.Session); len(got) != 1 || got[0].Reason != "not before the freeze lifts" {
-		t.Fatalf("the filer's inbox holds %+v; want the rejection's reason", got)
+	if back.State != ItemDismissed || back.Reason != "not before the freeze lifts" || back.Session != m.Session {
+		t.Fatalf("the rejection left %+v; want it dismissed back to the filer with its reason", back)
 	}
 	if len(f.a.launches.starts) != 1 {
 		t.Fatalf("a rejected run started a worker")
