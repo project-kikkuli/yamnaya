@@ -240,8 +240,8 @@ func sameLogin(here []LoginProfile, s Live, id string) bool {
 	return i >= 0 && s.Account != "" && here[i].Account == s.Account
 }
 
-// rankAccounts orders each harness's accounts by quota left, as ym limits shows it: those with headroom by their fullest
-// window, then those never measured. Accounts at a limit are left out.
+// rankAccounts orders each harness's accounts by quota left, as ym limits shows it, by their fullest open window; one never
+// measured counts as unused. Accounts at a limit are left out.
 func rankAccounts(b Board) map[string][]string {
 	limits := slices.Clone(b.Fleet.Limits)
 	for _, r := range b.Remotes {
@@ -260,7 +260,6 @@ func rankAccounts(b Board) map[string][]string {
 	type acct struct {
 		harness, account string
 		used             float64
-		known            bool
 	}
 	var as []acct
 	seen := map[string]bool{}
@@ -270,18 +269,12 @@ func rankAccounts(b Board) map[string][]string {
 			continue
 		}
 		seen[k] = true
-		u, known := used[k]
-		if known && u >= 100 {
+		if used[k] >= 100 {
 			continue
 		}
-		as = append(as, acct{p.Harness, p.Account, u, known})
+		as = append(as, acct{p.Harness, p.Account, used[k]})
 	}
-	sort.SliceStable(as, func(i, j int) bool {
-		if as[i].known != as[j].known {
-			return as[i].known
-		}
-		return as[i].used < as[j].used
-	})
+	sort.SliceStable(as, func(i, j int) bool { return as[i].used < as[j].used })
 	out := map[string][]string{}
 	for _, a := range as {
 		out[a.harness] = append(out[a.harness], a.account)

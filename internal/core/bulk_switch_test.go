@@ -35,7 +35,7 @@ func fleetBoard() Board {
 			{Host: "bare.example", Profiles: []LoginProfile{{Harness: "claude", ID: "default", Account: personal}}},
 		},
 		Fleet: Fleet{Limits: []Limit{{Harness: "claude", Account: personal, Used: 91, ResetsAt: now.Add(time.Hour)}, {Harness: "claude", Account: spare, Used: 100, ResetsAt: now.Add(time.Hour)},
-			{Harness: "claude", Account: work, Used: 30, ResetsAt: now.Add(time.Hour)}, {Harness: "claude", Account: work, Used: 99, ResetsAt: now.Add(-time.Hour)}}},
+			{Harness: "claude", Account: work, Used: 99, ResetsAt: now.Add(-time.Hour)}}},
 		Tree: []Node{{Manager: Manager{ID: "chief"}, Live: &lead, Children: []Node{{Manager: Manager{ID: "g1"}, Agents: []Live{live("box-pers", "box.example", "claude", "rajat-gmail", personal)}}}}},
 	}
 }
@@ -100,7 +100,7 @@ func TestSwitchPlanPicksEachHostsLoginOfTheTarget(t *testing.T) {
 	}{
 		{"named login", SwitchTarget{Profile: "claude-adaptive"},
 			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "skip", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
-		{"most quota left skips exhausted and own accounts", SwitchTarget{},
+		{"most quota left takes the unmeasured account and skips exhausted and own ones", SwitchTarget{},
 			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "claude/default", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
 		{"other harness", SwitchTarget{Harness: "codex"},
 			map[string]string{"lead": "codex/default", "mac-work": "codex/default", "box-pers": "codex/default", "box-codex": "skip", "bare-pers": "skip"}},
