@@ -439,8 +439,8 @@ func TestWireEveryLoginAtADialogMovesOnThenStaysAndSaysHowToGetOut(t *testing.T)
 				if !strings.Contains(row, "stopped at its limit, no usable login, tries this login again ") || !strings.Contains(row, "ym switch "+core.Short(profileConversation)+" --profile") {
 					t.Fatalf("row %q", row)
 				}
-				if items := w.items(t); len(items) != 3 {
-					t.Fatalf("%d items, want one per login: %+v", len(items), items)
+				if items := w.items(t); len(items) != 1 || !strings.Contains(items[0].Question, "login personal") {
+					t.Fatalf("%d items, want one for the login holding the stopped session: %+v", len(items), items)
 				}
 			})
 		}
@@ -553,16 +553,13 @@ func TestWireAFalseStopIsLiftedByANewerRowForEverySession(t *testing.T) {
 		if rec.Profile != "claude-work" {
 			t.Fatalf("session on %q", rec.Profile)
 		}
-		if !w.bar(t, w.def).Until.After(*w.clock) || len(w.items(t)) != 1 {
-			t.Fatalf("no bar or item: %+v %+v", w.bar(t, w.def), w.items(t))
+		if !w.bar(t, w.def).Until.After(*w.clock) || len(w.items(t)) != 0 {
+			t.Fatalf("no bar, or an item for work that moved: %+v %+v", w.bar(t, w.def), w.items(t))
 		}
 		w.row(t, w.def, 40, 40, w.clock.Add(24*time.Hour))
 		w.pass(t, time.Minute)
 		if !barredUntil(w.state, w.def, w.l.limits(), *w.clock).IsZero() {
 			t.Fatalf("a newer row left the login barred: %+v", w.bar(t, w.def))
-		}
-		if it := w.items(t)[0]; it.State != core.ItemDismissed {
-			t.Fatalf("the item outlived the bar: %+v", it)
 		}
 		w.screen(t, w.work, wireDialog(t), "waiting")
 		w.screen(t, w.def, wireIdle, "idle")
@@ -630,6 +627,7 @@ func TestWireAResetLearnedLaterUpdatesTheBarAndItsOneItem(t *testing.T) {
 		t.Run("a window refreshing beside the one at its limit files nothing more", func(t *testing.T) {
 			w := newWireWorld(t)
 			w.exhaust(t, w.work, w.other)
+			w.screen(t, w.def, wireDialog(t), "waiting")
 			w.land(t)
 			reset := w.clock.Add(9 * 24 * time.Hour)
 			for range 6 {
@@ -721,8 +719,8 @@ func TestWireAHealthyIdleSessionOnABarredLoginStaysPut(t *testing.T) {
 		if got := len(w.starts(t)); got != 1 || rec.Profile != "default" {
 			t.Fatalf("%d landings, session on %q", got, rec.Profile)
 		}
-		if items := w.items(t); len(items) != 1 {
-			t.Fatalf("items %+v", items)
+		if items := w.items(t); len(items) != 0 {
+			t.Fatalf("a healthy idle session needs no decision: %+v", items)
 		}
 		if err := recordStop(w.state, w.def, *w.clock, time.Time{}, nil); err != nil {
 			t.Fatal(err)
@@ -1385,7 +1383,7 @@ func TestWireItemsStayTrueWhenAnotherLoginChanges(t *testing.T) {
 			w.pass(t, time.Minute)
 		}
 		items := w.items(t)
-		if len(items) != 2 {
+		if len(items) != 1 {
 			t.Fatalf("items %+v", items)
 		}
 		for _, it := range items {
@@ -1404,14 +1402,8 @@ func TestWireItemsStayTrueWhenAnotherLoginChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		told := 0
-		for _, e := range it.History {
-			if strings.Contains(e.Text, "now resets") {
-				told++
-			}
-		}
-		if !strings.Contains(it.Question, "and resets ") || told != 1 {
-			t.Fatalf("question %q, told %d times: %+v", it.Question, told, it.History)
+		if it.Rec == items[0].Rec || strings.Contains(it.Rec, "login default stopped a session and may still have usage") {
+			t.Fatalf("the item still says what another login no longer is: %q", it.Rec)
 		}
 	})
 }

@@ -297,14 +297,22 @@ func switchSessionProfile(k *core.Core, ref, to, selected string, relaunch bool,
 
 // port rebuilds a session in the other harness with cs and returns the new session id.
 func port(cwd, id, to string) (string, error) {
-	bin := os.Getenv("YAMNAYA_CS_BIN")
-	if bin == "" {
-		var err error
-		if bin, err = exec.LookPath("cs"); err != nil {
-			return "", fmt.Errorf("cs not found on PATH: %w", err)
-		}
+	code, err := csCode()
+	if err != nil {
+		return "", err
 	}
-	c := exec.Command(bin, "port", id, "--to", to)
+	script, err := os.CreateTemp("", "ym-cs-*.py")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(script.Name())
+	if _, err = script.Write(code); err != nil {
+		return "", errors.Join(err, script.Close())
+	}
+	if err = script.Close(); err != nil {
+		return "", err
+	}
+	c := exec.Command("python3", script.Name(), "port", id, "--to", to)
 	c.Dir = cwd
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb

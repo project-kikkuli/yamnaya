@@ -65,18 +65,11 @@ func (l launcher) prepareProfilePort(s core.Session, to, id string) (core.PortPl
 			return core.PortPlan{}, err
 		}
 	}
-	cs := os.Getenv("YAMNAYA_CS_BIN")
-	if cs == "" {
-		cs, err = exec.LookPath("cs")
-		if err != nil {
-			return core.PortPlan{}, fmt.Errorf("cs is unavailable: %w", err)
-		}
-	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		return core.PortPlan{}, err
 	}
-	code, err := os.ReadFile(cs)
+	code, err := csCode()
 	if err != nil {
 		return core.PortPlan{}, err
 	}

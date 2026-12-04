@@ -185,7 +185,6 @@ func (l launcher) offWall(rec launch.Record, note string) (moved bool, msg strin
 		return false, "", nil
 	}
 	account := source.Account
-	notice := l.noteWall(rec, ps, source)
 	dir := filepath.Dir(l.records.Dir)
 	var failure error
 	for target.ID != "" {
@@ -217,6 +216,7 @@ func (l launcher) offWall(rec launch.Record, note string) (moved bool, msg strin
 			return true, "", err
 		}
 	}
+	notice := l.noteWall(rec, ps, source)
 	if failure != nil {
 		return true, "", errors.Join(failure, notice)
 	}
@@ -233,7 +233,6 @@ func (l launcher) freshLogin(rec launch.Record) (launch.Record, error) {
 	if err != nil || reset.IsZero() {
 		return rec, err
 	}
-	notice := l.noteWall(rec, ps, source)
 	a, err := loadFailover(filepath.Dir(l.records.Dir), rec.Harness, rec.Session)
 	if err != nil {
 		return rec, err
@@ -241,7 +240,7 @@ func (l launcher) freshLogin(rec launch.Record) (launch.Record, error) {
 	now, limits := l.now(), l.limits()
 	target, err := failoverTarget(usableLogins(filepath.Dir(l.records.Dir), a, ps, limits, now), core.Exhaustion{Harness: rec.Harness, Account: source.Account}, rec.Worktree.Path)
 	if err != nil {
-		return rec, errors.Join(l.quotaWait(rec, ps, source, reset), notice)
+		return rec, errors.Join(l.quotaWait(rec, ps, source, reset), l.noteWall(rec, ps, source))
 	}
 	setRecordProfile(&rec, target)
 	return rec, l.records.Save(rec)

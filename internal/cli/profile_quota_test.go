@@ -194,7 +194,10 @@ func TestExhaustedHostLoginFailsOverToUsableLoginAndNeverResumesIntoTheWall(t *t
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantItems := 1
+				wantItems := 0
+				if c.status == "blocked" {
+					wantItems = 1
+				}
 				if len(items) != wantItems {
 					t.Fatalf("owner items %d, want %d: %+v", len(items), wantItems, items)
 				}
@@ -449,13 +452,13 @@ func TestFailoverRecordsWhetherTheSwitchWasQueuedOrAppliedUntilTheSessionMoves(t
 				} else if _, err := os.Stat(w.ran); !os.IsNotExist(err) {
 					t.Fatal("the session resumed though the switch never applied")
 				}
-				want := 1
-				if c.ended != nil {
-					want = 0
+				want := 0
+				if c.ended == nil && c.end == "blocked" {
+					want = 1
 				}
-				items, err := w.l.core.Store.Items(core.ItemFilter{})
+				items, err := w.l.core.Store.Items(core.ItemFilter{States: []string{core.ItemOpen, core.ItemSnoozed}})
 				if err != nil || len(items) != want {
-					t.Fatalf("owner items %d, %v, want %d: nobody on the login needs one: %+v", len(items), err, want, items)
+					t.Fatalf("owner items %d, %v, want %d: only work that cannot move needs one: %+v", len(items), err, want, items)
 				}
 			})
 		}
@@ -789,8 +792,8 @@ func TestEveryClaudeLoginExhaustedFailsOverToCodexAtTheTurnEndAndKeepsItsLinks(t
 						}
 					}
 				}
-				if quota != 1 {
-					t.Fatalf("owner items %d, want 1", quota)
+				if quota != 0 {
+					t.Fatalf("owner items %d, want none once the session moved on", quota)
 				}
 			})
 		}
@@ -1191,8 +1194,8 @@ func TestAResumeWithNoConversationStartsOverOnAUsableLogin(t *testing.T) {
 					t.Fatalf("a start-over left a handoff behind: %+v", m)
 				}
 				items, _ := w.l.core.Store.Items(core.ItemFilter{})
-				if len(items) != 1 {
-					t.Fatalf("owner items %d, want 1", len(items))
+				if want := map[bool]int{true: 1, false: 0}[c.refuse]; len(items) != want {
+					t.Fatalf("owner items %d, want %d: only a start-over with nowhere to go needs one", len(items), want)
 				}
 				if c.refuse {
 					var wait *core.QuotaWait
@@ -1626,8 +1629,8 @@ func TestALoginAtItsLimitMovesOnlyTheSessionThatHitIt(t *testing.T) {
 					t.Fatalf("an idle session was stopped: %d signals", *w.signals)
 				}
 				items, err := w.l.core.Store.Items(core.ItemFilter{})
-				if err != nil || len(items) != 1 {
-					t.Fatalf("owner items %d, %v, want exactly 1", len(items), err)
+				if err != nil || len(items) != 0 {
+					t.Fatalf("owner items %d, %v, want none: every session here moves or never stopped", len(items), err)
 				}
 				if c.want != "default" {
 					if got := strings.Split(resumed(t, w.ran), "\n"); got[0] != c.want {
@@ -2383,8 +2386,8 @@ func TestAVerifiedQuotaStopIsProofWhateverTheRowsSay(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if want := map[bool]int{true: 1, false: 0}[c.moved]; len(items) != want {
-					t.Fatalf("items %d, want %d", len(items), want)
+				if len(items) != 0 {
+					t.Fatalf("items %d, want none: a session that moves or never stopped needs no decision", len(items))
 				}
 			})
 		}
@@ -2400,7 +2403,7 @@ func TestOwnerItemsCloseWhenTheyAnswerThemselves(t *testing.T) {
 		}{
 			{name: "still needed stays open", then: func(_ *testing.T, _ queueWorld, now time.Time) time.Time { return now.Add(time.Minute) }},
 			{name: "the window passed", closed: true, then: func(_ *testing.T, _ queueWorld, now time.Time) time.Time { return now.Add(32 * time.Hour) }},
-			{name: "no session left stays open until the login is usable", then: func(t *testing.T, w queueWorld, now time.Time) time.Time {
+			{name: "no stopped work left closes it", closed: true, then: func(t *testing.T, w queueWorld, now time.Time) time.Time {
 				*w.alive = false
 				rec, _ := w.l.records.Find(w.rec.Key)
 				setRecordProfile(&rec, w.work)
@@ -2415,8 +2418,8 @@ func TestOwnerItemsCloseWhenTheyAnswerThemselves(t *testing.T) {
 				w.session.Status = core.Idle
 				now := time.Now()
 				reset := now.Add(31 * time.Hour)
-				quotaLimits(t, w.state, limit(w.def, 100, reset), limit(w.work, 5, reset))
-				tickFailover(t, w, now)
+				quotaLimits(t, w.state, limit(w.def, 100, reset), limit(w.work, 100, reset), limit(personal(t, w), 100, reset))
+				tickFailover(t, w, now, quotaEvent(w, now))
 				items, err := w.l.core.Store.Items(core.ItemFilter{})
 				if err != nil || len(items) != 1 {
 					t.Fatalf("items %d, %v", len(items), err)
@@ -2517,8 +2520,8 @@ func TestASessionHeldAtTheQuotaDialogWithNoEventMovesWithNoHuman(t *testing.T) {
 				if got := strings.Split(resumed(t, w.ran), "\n"); got[0] != c.profile {
 					t.Fatalf("resumed as %q", got)
 				}
-				if items, err := w.l.core.Store.Items(core.ItemFilter{}); err != nil || len(items) != 1 {
-					t.Fatalf("items %d, %v", len(items), err)
+				if items, err := w.l.core.Store.Items(core.ItemFilter{States: []string{core.ItemOpen, core.ItemSnoozed}}); err != nil || len(items) != 0 {
+					t.Fatalf("open items %d, %v", len(items), err)
 				}
 			})
 		}
@@ -2832,7 +2835,7 @@ func TestADialogOnScreenIsAStopWhateverAnOlderRowSays(t *testing.T) {
 	if bar, err := readBar(barPath(w.state, w.def)); err != nil || !bar.Until.After(*clock) {
 		t.Fatalf("bar %+v, %v", bar, err)
 	}
-	if items, err := w.l.core.Store.Items(core.ItemFilter{}); err != nil || len(items) != 1 {
+	if items, err := w.l.core.Store.Items(core.ItemFilter{}); err != nil || len(items) != 0 {
 		t.Fatalf("items %d, %v", len(items), err)
 	}
 }
@@ -3100,8 +3103,8 @@ func TestARealQuotaStopMovesThroughTheRealHarness(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if want := map[bool]int{true: 1, false: 0}[c.moved]; len(items) != want {
-					t.Fatalf("items %d, want %d", len(items), want)
+				if len(items) != 0 {
+					t.Fatalf("items %d, want none: a session that moves or never stopped needs no decision", len(items))
 				}
 			})
 		}
