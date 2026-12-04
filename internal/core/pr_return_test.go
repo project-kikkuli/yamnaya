@@ -286,3 +286,52 @@ func TestReturningAHeldMergeAskLeavesItsItemOpen(t *testing.T) {
 		t.Fatalf("item changed: %+v %v", current, err)
 	}
 }
+
+func TestReturningAnExitedStandaloneCreatorResumesWithThePRFeedback(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lost transcript=%v failure=%v", lost, fail), func(t *testing.T) {
+				w := newOrgWorld(t)
+				r := &resumes{fakeLaunches: w.launches, lost: map[string]bool{"creator": lost}, fail: map[string]error{}}
+				r.harnessOf = map[string]string{"creator": "codex"}
+				r.launched = []Launched{{Session: "creator", Harness: "codex", State: "gone"}}
+				if fail {
+					r.fail["creator"] = fmt.Errorf("cannot launch")
+				}
+				w.core.Launches = r
+				n := Need{PR: &PR{URL: askedPR, Status: &PRStatus{State: "OPEN", Merge: PRMergeFacts{OID: "head", Mergeable: "CONFLICTING"}}}, PROwner: &PROwner{Session: "creator", Harness: "codex"}}
+				_, err := w.core.ReturnPR(w.board(t), n, "resolve the conflicts")
+				if (err != nil) != fail {
+					t.Fatalf("resume err %v", err)
+				}
+				dismissed, err := w.core.Store.queueDismissed()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if dismissed[n.Key()] == fail {
+					t.Fatalf("dismissed after failed launch: %+v", dismissed)
+				}
+				if fail {
+					messages, err := w.core.Store.PendingMessages()
+					if err != nil || len(messages) != 1 || !strings.Contains(messages[0].Text, askedPR) {
+						t.Fatalf("feedback lost: %+v %v", messages, err)
+					}
+					return
+				}
+				if len(r.resumed) != 1 || !strings.Contains(r.resumed[0].prompt, askedPR) || !strings.Contains(r.resumed[0].prompt, "resolve the conflicts") || !strings.Contains(r.resumed[0].start, askedPR) {
+					t.Fatalf("resume omitted feedback: %+v", r.resumed)
+				}
+				target := "creator"
+				if lost {
+					target += "-over"
+				}
+				if got := w.core.Resolve("creator"); got != target {
+					t.Fatalf("resolved %q, want %q", got, target)
+				}
+				if _, running := w.board(t).Session(target); !running {
+					t.Fatal("creator did not restart")
+				}
+			})
+		}
+	}
+}

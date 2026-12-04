@@ -206,17 +206,39 @@ func (c *Core) returnPR(b Board, n Need, text string) (string, error) {
 	if owner.Host != "" {
 		return c.RunOrRelay(owner.Host, "pr-return", p.URL, text)
 	}
-	if c.Launches == nil {
-		return "", fmt.Errorf("cannot resume %s: launches unavailable", Short(owner.Session))
-	}
-	out, err := c.Launches.Revive(owner.Session)
+
+	session := c.Resolve(owner.Session)
+	message, err := c.Store.AddMessage(session, text, MsgPending)
 	if err != nil {
 		return "", err
 	}
-	if err = c.tell(b, owner.Session, text, true); err != nil {
+	resumer, ok := c.Launches.(Resumer)
+	if !ok {
+		return "", fmt.Errorf("cannot resume %s with PR feedback: launcher does not support resuming", Short(session))
+	}
+	now, _, err := resumer.Resume(session, text, text)
+	if err != nil {
 		return "", err
 	}
-	return out + "; PR feedback queued for " + Short(owner.Session), nil
+	if now == "" {
+		return "", fmt.Errorf("resuming %s returned no session", Short(session))
+	}
+	if now != session {
+		profile := ""
+		for _, launch := range c.Launches.Launched() {
+			if launch.Session == now {
+				profile = launch.Profile
+				break
+			}
+		}
+		if err = c.Store.ContinueSession(session, now, owner.Harness, profile, ""); err != nil {
+			return "", err
+		}
+	}
+	if _, err = c.Store.Claim(message.Seq, MsgInbox); err != nil {
+		return "", err
+	}
+	return "PR returned to resumed agent " + Short(now), nil
 }
 
 func (c *Core) PRFeedbackNeed(b Board, url string) (Need, error) {
