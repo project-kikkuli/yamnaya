@@ -39,12 +39,21 @@ func (p PlannedSwitch) Ref() string {
 	return sessionOn(p.Session.Remote, p.Session.Harness+":"+profile.ID(p.Session.Profile)+"@"+p.Session.ID)
 }
 
-func (p PlannedSwitch) String() string {
-	where := p.Session.Location()
-	if p.Skip != "" {
-		return fmt.Sprintf("%s on %s: stays, %s", p.Session.Label(), where, p.Skip)
+// label names the session in one short line.
+func (p PlannedSwitch) label() string {
+	s := p.Session
+	label := s.Harness + " " + Short(s.Key())
+	if t := []rune(strings.Join(strings.Fields(s.Title), " ")); len(t) > 0 {
+		label += " (" + string(t[:min(len(t), 40)]) + ")"
 	}
-	return fmt.Sprintf("%s on %s: %s/%s -> %s/%s", p.Session.Label(), where, p.Session.Harness, profile.ID(p.Session.Profile), p.Harness, p.Profile)
+	return label + " on " + s.Location()
+}
+
+func (p PlannedSwitch) String() string {
+	if p.Skip != "" {
+		return fmt.Sprintf("%s: stays, %s", p.label(), p.Skip)
+	}
+	return fmt.Sprintf("%s: %s/%s -> %s/%s", p.label(), p.Session.Harness, profile.ID(p.Session.Profile), p.Harness, p.Profile)
 }
 
 // NodeSessions is the node's manager session and agents, and those of every node below it.
@@ -307,7 +316,7 @@ func RunSwitches(sw ProfileSwitcher, plan []PlannedSwitch, reason string) (lines
 			for _, i := range idx {
 				p := plan[i]
 				out, err := sw.QueueProfileSwitchTo(p.Ref(), p.Harness, p.Profile, reason)
-				line := fmt.Sprintf("%s on %s -> %s/%s: ", p.Session.Label(), p.Session.Location(), p.Harness, p.Profile)
+				line := fmt.Sprintf("%s -> %s/%s: ", p.label(), p.Harness, p.Profile)
 				switch {
 				case err != nil:
 					line += "failed: " + err.Error()

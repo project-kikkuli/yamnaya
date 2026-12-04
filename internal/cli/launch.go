@@ -43,7 +43,9 @@ type launcher struct {
 	// idleScreens is when each idle session's pane was last captured for a quota stop, nil to always capture.
 	idleScreens *sync.Map
 	// toHarness is the harness a switch moves to, the session's own when empty.
-	toHarness      string
+	toHarness string
+	// ownerPort marks a switch the owner asked for, which crosses harnesses even while the session's own login has quota left.
+	ownerPort      bool
 	core           *core.Core
 	bindAssignment func(string, string, string) error
 	srv            *tmux.Host

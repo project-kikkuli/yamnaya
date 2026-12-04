@@ -56,6 +56,8 @@ type migration struct {
 	Crew      []busyCrew `json:"crew,omitempty"`
 	// Since is when the record began: a kill mark past it that ym did not make is the owner's.
 	Since time.Time `json:"since,omitzero"`
+	// Owner marks a switch the owner asked for; its port skips the gate that holds ym's own ports while a login has quota left.
+	Owner bool `json:"owner,omitempty"`
 }
 
 func (m *migration) capacityReason() (string, bool) {

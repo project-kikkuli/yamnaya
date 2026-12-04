@@ -54,7 +54,7 @@ func (l launcher) QueueProfileSwitch(ref, id, reason string) (core.SwitchOutcome
 
 // QueueProfileSwitchTo is QueueProfileSwitch onto a login of harness, which may be the other one.
 func (l launcher) QueueProfileSwitchTo(ref, harness, id, reason string) (core.SwitchOutcome, error) {
-	l.toHarness = harness
+	l.toHarness, l.ownerPort = harness, true
 	return l.QueueProfileSwitch(ref, id, reason)
 }
 
@@ -381,7 +381,7 @@ func (l launcher) queueSwitch(rec launch.Record, dest profile.Profile, reason st
 		}
 		return core.SwitchOutcome{Queued: true, Message: fmt.Sprintf("the switch of %s to %s/%s is already under way", core.Short(rec.Session), rec.Harness, dest.ID)}, nil
 	}
-	m := migration{Version: 1, ResumeNote: l.resumeNote, Reason: reason, Source: rec, Destination: dest, State: "queued", Since: time.Now()}
+	m := migration{Version: 1, ResumeNote: l.resumeNote, Reason: reason, Source: rec, Destination: dest, State: "queued", Since: time.Now(), Owner: l.ownerPort}
 	m.inherit(prior)
 	if err = retargetFailover(dir, rec.Harness, rec.Session, prior, dest); err != nil {
 		return none, err
