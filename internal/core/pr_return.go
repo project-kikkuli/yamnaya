@@ -12,11 +12,12 @@ func (s PRStatus) ConflictForOwner(now time.Time) bool {
 }
 
 type PROwner struct {
-	Session string
-	Host    string
-	Harness string
-	Manager string
-	Name    string
+	Session     string
+	Host        string
+	Harness     string
+	Manager     string
+	Name        string
+	ManagerName string
 }
 
 func (s *Store) savePROwner(url string, owner PROwner) error {
@@ -112,6 +113,9 @@ func (c *Core) attachPROwners(b *Board, statuses map[string]PRStatus, managers m
 					}
 				}
 			}
+			if manager, ok := b.Org.Managers[owner.Manager]; ok {
+				owner.ManagerName = manager.Shown()
+			}
 			if owner.Session != "" || owner.Manager != "" {
 				n.PROwner = &owner
 				n.Manager = owner.Manager
@@ -131,7 +135,7 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 		return "", fmt.Errorf("no recorded agent or goal owns %s", p.URL)
 	}
 	if strings.TrimSpace(text) == "" {
-		text = "Resolve the merge conflicts, rerun the required checks, and return this PR for review when it is ready."
+		text = "Resolve the merge conflicts, rerun the required checks, and return this PR for review when it is ready. Follow the goal and PR ownership instructions; coordinate with the goal manager before changing a shared or stacked base."
 	}
 	if !strings.HasPrefix(text, p.URL+"\n") {
 		text = p.URL + "\n" + text

@@ -910,7 +910,11 @@ func (n Need) Why() []string {
 				out = append(out, "agent: "+n.PROwner.Name+" "+sessionOn(n.PROwner.Host, n.PROwner.Session))
 			}
 			if n.PROwner.Manager != "" {
-				out = append(out, "goal manager: "+n.PROwner.Manager)
+				name := n.PROwner.ManagerName
+				if name == "" {
+					name = n.PROwner.Manager
+				}
+				out = append(out, "goal manager: "+name)
 			}
 		}
 		for _, a := range n.MergeAsks {
