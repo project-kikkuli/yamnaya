@@ -20,7 +20,7 @@ type PROwner struct {
 }
 
 func (s *Store) savePROwner(url string, owner PROwner) error {
-	_, err := s.db.Exec(`INSERT INTO ym_pr_owners(url,session,host,harness,manager,name) VALUES(?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET manager=CASE WHEN excluded.manager<>'' THEN excluded.manager ELSE manager END`, url, owner.Session, owner.Host, owner.Harness, owner.Manager, owner.Name)
+	_, err := s.db.Exec(`INSERT INTO ym_pr_owners(url,session,host,harness,manager,name) VALUES(?,?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET manager=CASE WHEN excluded.manager<>'' THEN excluded.manager ELSE manager END, name=CASE WHEN name='' AND session=excluded.session AND host=excluded.host THEN excluded.name ELSE name END, harness=CASE WHEN harness='' AND session=excluded.session AND host=excluded.host THEN excluded.harness ELSE harness END`, url, owner.Session, owner.Host, owner.Harness, owner.Manager, owner.Name)
 	return err
 }
 
@@ -54,51 +54,6 @@ func (n Need) Conflicting() bool {
 }
 
 func (c *Core) attachPROwners(b *Board, statuses map[string]PRStatus, managers map[string]string) error {
-	rows, err := c.Store.db.Query(`SELECT payload,goal FROM ym_goal_events WHERE kind=? ORDER BY seq`, EventPROpened)
-	if err != nil {
-		return err
-	}
-	var historical []struct {
-		url   string
-		owner PROwner
-	}
-	for rows.Next() {
-		var payload, goal string
-		if err = rows.Scan(&payload, &goal); err != nil {
-			rows.Close()
-			return err
-		}
-		rest, ok := strings.CutPrefix(payload, "agent ")
-		if !ok {
-			continue
-		}
-		ref, _, _ := strings.Cut(rest, " ")
-		owner := PROwner{Manager: b.Org.Goals[goal].ManagerID}
-		if host, id, ok := c.remoteHost(ref); ok && len(id) >= 32 {
-			owner.Host, owner.Session = host, id
-		} else if len(ref) >= 32 && !strings.Contains(ref, "/") {
-			owner.Session = ref
-		}
-		if owner.Session == "" {
-			continue
-		}
-		for _, pr := range PRsIn(payload) {
-			historical = append(historical, struct {
-				url   string
-				owner PROwner
-			}{pr.URL, owner})
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, h := range historical {
-		if err = c.Store.savePROwner(h.url, h.owner); err != nil {
-			return err
-		}
-	}
 
 	for _, s := range b.Sessions {
 		m, _ := b.Org.Managed(sessionOn(s.Remote, s.Key()), b.parents)
@@ -133,6 +88,30 @@ func (c *Core) attachPROwners(b *Board, statuses map[string]PRStatus, managers m
 			if owner.Manager == "" {
 				owner.Manager = managers[p.URL]
 			}
+			if owner.Session == "" && owner.Manager != "" {
+				m := b.Org.Managers[owner.Manager]
+				var payload string
+				err := c.Store.db.QueryRow(`SELECT payload FROM ym_goal_events WHERE kind=? AND key=?`, EventPROpened, m.GoalID+":pr:"+p.URL).Scan(&payload)
+				if err != nil && err != sql.ErrNoRows {
+					return err
+				}
+				if rest, ok := strings.CutPrefix(payload, "agent "); ok {
+					ref, _, _ := strings.Cut(rest, " ")
+					if host, id, ok := SplitRemote(ref); ok && len(id) >= 32 {
+						resolved, err := c.Store.RouteHost(host)
+						if err == nil {
+							owner.Host, owner.Session = resolved, id
+						}
+					} else if len(ref) >= 32 && !strings.Contains(ref, "/") {
+						owner.Session = ref
+					}
+					if owner.Session != "" {
+						if err := c.Store.savePROwner(p.URL, owner); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			if owner.Session != "" || owner.Manager != "" {
 				n.PROwner = &owner
 				n.Manager = owner.Manager
@@ -154,7 +133,9 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		text = "Resolve the merge conflicts, rerun the required checks, and return this PR for review when it is ready."
 	}
-	text = p.URL + "\n" + text
+	if !strings.HasPrefix(text, p.URL+"\n") {
+		text = p.URL + "\n" + text
+	}
 	key := sessionOn(owner.Host, owner.Session)
 	if owner.Session != "" {
 		if s, ok := b.Session(key); ok && c.Launches != nil {
@@ -163,17 +144,10 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 	}
 	if owner.Manager != "" {
 		text += "\nThe original agent is no longer running. Resume it or assign a replacement with the PR context and complete this work."
-		if host, id, remote := c.remoteHost(owner.Manager); remote {
-			if m, ok := b.Org.Managers[owner.Manager]; ok {
-				if g, ok := b.Org.Goals[m.GoalID]; ok && g.Ended() {
-					if _, err := c.RunOrRelay(host, "revive", id); err != nil {
-						return "", err
-					}
-				}
-			}
-			out, err := c.Steer(b, []string{owner.Manager}, false, true, text)
-			return strings.Join(out, "; "), err
+		if host, _, remote := c.remoteHost(owner.Manager); remote {
+			return c.RunOrRelay(host, "pr-return", p.URL, text)
 		}
+
 		o, err := c.LoadOrg()
 		if err != nil {
 			return "", err
@@ -192,6 +166,12 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 				return "", err
 			}
 		}
+		if m.Session == "" {
+			m = c.relaunch(b, o, m)
+			if m.LastError != "" {
+				return "", fmt.Errorf("%s: %s", m.Shown(), m.LastError)
+			}
+		}
 		if err = c.tell(b, m.Session, text, true); err != nil {
 			return "", err
 		}
@@ -204,7 +184,7 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 		return "PR returned to " + m.Shown(), nil
 	}
 	if owner.Host != "" {
-		return c.RunOrRelay(owner.Host, "send", owner.Session, text)
+		return c.RunOrRelay(owner.Host, "pr-return", p.URL, text)
 	}
 	if c.Launches == nil {
 		return "", fmt.Errorf("cannot resume %s: launches unavailable", Short(owner.Session))
@@ -217,4 +197,33 @@ func (c *Core) ReturnPR(b Board, n Need, text string) (string, error) {
 		return "", err
 	}
 	return out + "; PR feedback queued for " + Short(owner.Session), nil
+}
+
+func (c *Core) PRFeedbackNeed(b Board, url string) (Need, error) {
+	prs := PRsIn(url)
+	if len(prs) != 1 || prs[0].URL != url {
+		return Need{}, fmt.Errorf("invalid pull request URL")
+	}
+	statuses, err := c.Store.PRStatuses()
+	if err != nil {
+		return Need{}, err
+	}
+	tracked, err := c.Store.GoalPRs()
+	if err != nil {
+		return Need{}, err
+	}
+	managers := map[string]string{}
+	for goal, urls := range tracked {
+		for _, u := range urls {
+			if g, ok := b.Org.Goals[goal]; ok {
+				managers[u] = g.ManagerID
+			}
+		}
+	}
+	b.Needs = []Need{{PR: &prs[0]}}
+	b.Later = nil
+	if err = c.attachPROwners(&b, statuses, managers); err != nil {
+		return Need{}, err
+	}
+	return b.Needs[0], nil
 }

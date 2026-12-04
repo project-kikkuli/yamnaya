@@ -210,6 +210,7 @@ func NewRoot() *cobra.Command {
 		moveCmd(routed),
 		arriveCmd(),
 		sendCmd(routed),
+		prReturnCmd(with),
 		waitingCmd(withHosts),
 		sendHoldCmd(with),
 		resumeWatchCmd(),

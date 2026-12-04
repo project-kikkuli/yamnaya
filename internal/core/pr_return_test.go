@@ -95,3 +95,61 @@ func TestPersistedPROwnerSurvivesAnotherAgentsMention(t *testing.T) {
 		t.Fatal("routed without a proven owner")
 	}
 }
+
+func TestReturningAPRReopensItsFinishedGoalAndRestartsTheMissingManager(t *testing.T) {
+	w := newOrgWorld(t)
+	g, m := w.goal(t, "ship fix", "/repo/widgets")
+	g.State, g.DoneAt = GoalDone, w.clock
+	if err := w.core.Store.SaveGoal(g); err != nil {
+		t.Fatal(err)
+	}
+	w.stop(m.Session)
+	n := Need{PR: &PR{URL: askedPR}, PROwner: &PROwner{Session: "exited-creator", Manager: m.ID}}
+	before := len(w.launches.starts)
+	if _, err := w.core.ReturnPR(w.board(t), n, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.core.Store.Goal(g.ID)
+	if err != nil || got.State != GoalActive {
+		t.Fatalf("goal %+v %v", got, err)
+	}
+	if len(w.launches.starts) != before+1 {
+		t.Fatalf("manager not restarted: %+v", w.launches.starts)
+	}
+	if !strings.Contains(w.launches.starts[len(w.launches.starts)-1].Prompt, askedPR) {
+		t.Fatalf("restart omitted feedback: %+v", w.launches.starts)
+	}
+}
+
+func TestHistoricalPROwnerBackfillsItsOriginalRemoteHost(t *testing.T) {
+	f := newFleet(t)
+	w := f.a
+	g, m := w.goal(t, "vaccinations", "/repo/widgets")
+	if _, err := w.core.Store.RenameHost("b", "six"); err != nil {
+		t.Fatal(err)
+	}
+	session := "5257e23c-7cbd-49f2-a764-43cc3642dd66"
+	if _, _, err := w.core.RecordGoalEvent(g.ID, EventPROpened, "agent @six/"+session+" opened "+askedPR, g.ID+":pr:"+askedPR); err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.core.PRFeedbackNeed(w.board(t), askedPR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.PROwner == nil || n.PROwner.Host != "b" || n.PROwner.Session != session || n.PROwner.Manager != m.ID {
+		t.Fatalf("owner %+v", n.PROwner)
+	}
+}
+
+func TestReturningAnExitedRemoteOwnerRunsOnItsOwnHost(t *testing.T) {
+	w := newOrgWorld(t)
+	r := &fakeRemotes{boards: []RemoteBoard{{Host: "worker"}}, out: "resumed"}
+	w.core.Remotes = r
+	n := Need{PR: &PR{URL: askedPR}, PROwner: &PROwner{Session: "remote-owner", Host: "worker"}}
+	if _, err := w.core.ReturnPR(Board{}, n, "resolve conflicts"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.ran) != 1 || len(r.ran[0]) != 4 || r.ran[0][0] != "worker" || r.ran[0][1] != "pr-return" || r.ran[0][2] != askedPR {
+		t.Fatalf("remote delivery %+v", r.ran)
+	}
+}
