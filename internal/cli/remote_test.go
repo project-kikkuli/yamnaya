@@ -197,3 +197,37 @@ case "$host" in @*) echo "usage: ssh" >&2; exit 255;; esac
 		}
 	})
 }
+
+func TestConcurrentPushesLeaveOneWholeBuild(t *testing.T) {
+	home := t.TempDir()
+	builds := [][]byte{[]byte(strings.Repeat("a", 4<<20)), []byte(strings.Repeat("b", 4<<20))}
+	errs := make(chan error, len(builds))
+	for _, b := range builds {
+		go func() {
+			c := exec.Command("bash", "-c", copyScript)
+			c.Env = append(os.Environ(), "HOME="+home)
+			c.Stdin = gzipped(b)
+			out, err := c.CombinedOutput()
+			if err != nil {
+				err = errors.New(err.Error() + ": " + string(out))
+			}
+			errs <- err
+		}()
+	}
+	for range builds {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(home, ".local", "bin", "ym"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(builds, func(b []byte) bool { return string(b) == string(got) }) {
+		t.Fatalf("installed ym is neither build whole (%d bytes)", len(got))
+	}
+	left, _ := filepath.Glob(filepath.Join(home, ".local", "bin", "ym.new*"))
+	if len(left) > 0 {
+		t.Fatalf("pushes left %v", left)
+	}
+}

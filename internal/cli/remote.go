@@ -258,8 +258,9 @@ func remoteInstallCmd() *cobra.Command {
 // probeScript prints a host's kernel and machine, then the sha256 of the ym there when it has one.
 const probeScript = "uname -sm; { sha256sum " + remoteBin + " || shasum -a 256 " + remoteBin + "; } 2>/dev/null; true"
 
-// copyScript puts the gzipped ym on stdin at remoteBin in one rename, so a ym serve running the old one sees one change.
-const copyScript = `mkdir -p ~/.local/bin && gzip -dc > ~/.local/bin/ym.new && chmod 755 ~/.local/bin/ym.new && mv ~/.local/bin/ym.new ` + remoteBin
+// copyScript puts the gzipped ym on stdin at remoteBin in one rename from a file of its own, so concurrent pushes never
+// write into one file and a ym serve running the old one sees one change.
+const copyScript = `mkdir -p ~/.local/bin && t=$(mktemp ~/.local/bin/ym.new.XXXXXX) && { gzip -dc > "$t" && chmod 755 "$t" && mv "$t" ` + remoteBin + ` || { rm -f "$t"; false; }; }`
 
 // hostBuild is this ym built for the host probeScript described, and whether that host's ym is exactly it already.
 func hostBuild(probe []byte) (goos, arch string, bin []byte, current bool, err error) {
