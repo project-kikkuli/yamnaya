@@ -303,3 +303,7 @@ func TestEStillClosesEUntilSomethingIsTyped(t *testing.T) {
 		t.Fatalf("typing then E: mode %v query %q", m.mode, m.pn.past.query)
 	}
 }
+
+func (s *switching) QueueProfileSwitchTo(ref, harness, id, reason string) (core.SwitchOutcome, error) {
+	return s.QueueProfileSwitch(ref, harness+"/"+id, reason)
+}

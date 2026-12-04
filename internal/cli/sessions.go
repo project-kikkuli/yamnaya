@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -155,21 +157,34 @@ func sessionsJSON(c *core.Core, b core.Board) []sessionJSON {
 
 func switchCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var to, selected, reason string
-	var relaunch, asJSON bool
+	var sc core.SwitchScope
+	var relaunch, asJSON, yes, dry bool
 	cmd := &cobra.Command{
-		Use:   "switch <session> --profile ID | --to claude|codex [--profile ID] [--relaunch]",
-		Short: "Port an idle session to the other harness with cs; --relaunch also ends it and starts the port on ym's server",
-		Args:  cobra.ExactArgs(1),
+		Use:   "switch [<session|goal|chief>[,...]] [--from LOGIN] [--host HOST] [--goal ID] [--profile ID] [--to claude|codex] [--relaunch]",
+		Short: "Move sessions to another login or harness, keeping their conversations; several sessions, --from, --host or --goal move every match at once",
+		Long: "One session: --profile ID resumes it under that login, at once when idle or exited, otherwise when it ends its turn; --to alone\n" +
+			"ports it to the other harness with cs, and --relaunch also ends it and starts the port on ym's server.\n\n" +
+			"Many: name sessions, goals or chiefs (comma-separated), or pick them with --from (a login id, label or account; every login of\n" +
+			"that account on every host matches), --host and --goal. Each moves to --profile, or to the login with the most quota left of\n" +
+			"--to's harness or its own. ym lists every move and asks y/n first; --dry-run only lists, --yes skips the question.",
 		RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
-			if selected != "" && to == "" {
+			var refs []string
+			for _, a := range args {
+				refs = append(refs, strings.Split(a, ",")...)
+			}
+			if len(refs) != 1 || sc.From != "" || sc.Host != "" || sc.Goal != "" {
+				if relaunch {
+					return errors.New("--relaunch moves one session at a time")
+				}
+				sc.Refs = refs
+				return switchMany(e.core, sc, core.SwitchTarget{Harness: to, Profile: selected}, cmp.Or(reason, ownerSwitchReason), yes, dry, stdinTTY(), cmd.InOrStdin(), cmd.OutOrStdout())
+			}
+			if selected != "" && !relaunch {
 				l, ok := e.core.Launches.(launcher)
 				if !ok {
 					return fmt.Errorf("launcher unavailable")
 				}
-				if reason == "" {
-					reason = ownerSwitchReason
-				}
-				out, err := l.QueueProfileSwitch(args[0], selected, reason)
+				out, err := l.QueueProfileSwitchTo(refs[0], to, selected, cmp.Or(reason, ownerSwitchReason))
 				if err != nil {
 					return err
 				}
@@ -179,15 +194,72 @@ func switchCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.C
 				fmt.Fprintln(cmd.OutOrStdout(), out.Message)
 				return nil
 			}
-			return switchSessionProfile(e.core, args[0], to, selected, relaunch, cmd.OutOrStdout())
+			if to == "" {
+				return errors.New("name --profile, --to or both")
+			}
+			return switchSessionProfile(e.core, refs[0], to, selected, relaunch, cmd.OutOrStdout())
 		}),
 	}
 	cmd.Flags().StringVar(&to, "to", "", "claude or codex")
 	cmd.Flags().BoolVar(&relaunch, "relaunch", false, "end the session and resume the port on ym's server in the same directory")
-	cmd.Flags().StringVar(&selected, "profile", "", "switch the session to this login and resume it, at once when idle or exited, otherwise when it ends its turn")
+	cmd.Flags().StringVar(&selected, "profile", "", "switch to this login and resume, at once when idle or exited, otherwise when it ends its turn")
 	cmd.Flags().StringVar(&reason, "reason", "", "why, for the note the resumed session reads")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the --profile outcome as JSON")
+	cmd.Flags().StringVar(&sc.From, "from", "", "every session on this login id, label or account, on every host")
+	cmd.Flags().StringVar(&sc.Host, "host", "", "only sessions on this host, by any part of its name; local is this one")
+	cmd.Flags().StringVar(&sc.Goal, "goal", "", "only sessions under this goal or chief")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "switch without asking")
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "list the moves and change nothing")
 	return cmd
+}
+
+// switchMany lists where every session the scope picks would go, asks once, then moves them and says how each went.
+func switchMany(c *core.Core, sc core.SwitchScope, t core.SwitchTarget, reason string, yes, dry, tty bool, in io.Reader, out io.Writer) error {
+	sw, ok := c.Launches.(core.ProfileSwitcher)
+	if !ok {
+		return errors.New("launcher unavailable")
+	}
+	b, err := c.Board()
+	if err != nil {
+		return err
+	}
+	ss, err := c.SelectForSwitch(b, sc)
+	if err != nil {
+		return err
+	}
+	plan := c.PlanSwitch(b, ss, t)
+	moving := 0
+	for _, p := range plan {
+		fmt.Fprintln(out, p)
+		if p.Skip == "" {
+			moving++
+		}
+	}
+	if moving == 0 {
+		return errors.New("no session to switch")
+	}
+	if dry {
+		return nil
+	}
+	if !yes {
+		if !tty {
+			return errors.New("ym switch asks y/n on a terminal; pass --yes to switch without asking")
+		}
+		fmt.Fprintf(out, "switch %d sessions? y/n ", moving)
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		if strings.TrimSpace(strings.ToLower(answer)) != "y" {
+			fmt.Fprintln(out, "not switched")
+			return nil
+		}
+	}
+	lines, failed := core.RunSwitches(sw, plan, reason)
+	for _, l := range lines {
+		fmt.Fprintln(out, l)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d switches failed", failed, moving)
+	}
+	return nil
 }
 
 func switchSession(k *core.Core, ref, to string, relaunch bool, out io.Writer) error {

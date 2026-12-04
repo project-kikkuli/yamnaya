@@ -52,9 +52,18 @@ func (l launcher) QueueProfileSwitch(ref, id, reason string) (core.SwitchOutcome
 	return out, err
 }
 
+// QueueProfileSwitchTo is QueueProfileSwitch onto a login of harness, which may be the other one.
+func (l launcher) QueueProfileSwitchTo(ref, harness, id, reason string) (core.SwitchOutcome, error) {
+	l.toHarness = harness
+	return l.QueueProfileSwitch(ref, id, reason)
+}
+
 // remoteSwitch asks host's ym to switch ref, which holds the record and the queue.
 func (l launcher) remoteSwitch(host, ref, id, reason string) (core.SwitchOutcome, error) {
 	args := []string{"switch", ref, "--profile", id, "--json"}
+	if l.toHarness != "" {
+		args = append(args, "--to", l.toHarness)
+	}
 	if reason != "" {
 		args = append(args, "--reason", reason)
 	}

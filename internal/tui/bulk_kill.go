@@ -87,9 +87,9 @@ func (m Model) bulkKillKey(k tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 func (m Model) selectionHint() string {
 	n := len(m.picked) + len(m.killPicked)
 	if n == 0 {
-		return "space select · K kill"
+		return "space select · K kill · @ switch login"
 	}
-	return fmt.Sprintf("%d selected · space toggle · K review kill", n)
+	return fmt.Sprintf("%d selected · space toggle · K review kill · @ switch login", n)
 }
 
 func observedTime(now, at time.Time) string {

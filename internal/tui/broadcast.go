@@ -17,7 +17,7 @@ func (m Model) broadcastTargets() ([]core.Live, string) {
 	r, ok := m.selected()
 	switch {
 	case ok && r.node != nil:
-		return m.nodeAgents(*r.node), nodeScope(*r.node)
+		return core.NodeSessions(*r.node), nodeScope(*r.node)
 	case ok && r.session != nil && r.need == nil:
 		return []core.Live{*r.session}, r.session.Label()
 	case ok && r.project != nil && r.need == nil && r.item == nil && r.dormant == nil:
@@ -32,7 +32,7 @@ func (m Model) broadcastTargets() ([]core.Live, string) {
 			id = m.chief
 		}
 		if n, ok := m.board.Node(id); ok {
-			return m.nodeAgents(n), nodeScope(n)
+			return core.NodeSessions(n), nodeScope(n)
 		}
 	case modeRepo:
 		if rp, ok := m.board.Repo(m.repo); ok {
@@ -57,19 +57,6 @@ func nodeScope(n core.Node) string {
 	return n.Manager.Label()
 }
 
-// nodeAgents is the node's manager session and agents, and those of every node below it.
-func (m Model) nodeAgents(n core.Node) []core.Live {
-	var out []core.Live
-	if n.Live != nil {
-		out = append(out, *n.Live)
-	}
-	out = append(out, n.Agents...)
-	for _, c := range n.Children {
-		out = append(out, m.nodeAgents(c)...)
-	}
-	return out
-}
-
 // repoAgents is every session of the repository's missions and of the goals working in it.
 func (m Model) repoAgents(key string) []core.Live {
 	var out []core.Live
@@ -82,7 +69,7 @@ func (m Model) repoAgents(key string) []core.Live {
 	walk = func(ns []core.Node) {
 		for _, n := range ns {
 			if n.Goal != nil && n.Repo == key {
-				out = append(out, m.nodeAgents(n)...)
+				out = append(out, core.NodeSessions(n)...)
 			}
 			walk(n.Children)
 		}

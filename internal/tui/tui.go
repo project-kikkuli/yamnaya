@@ -72,6 +72,7 @@ const (
 	// inChiefMenu picks what c does: put the row under a chief, detach it, or start a new chief.
 	inChiefMenu
 	inBroadcast
+	inSwitchMany
 	// inCopyMenu picks what y copies from a goal or chief: its brief or its context.
 	inCopyMenu
 )
@@ -141,7 +142,9 @@ type Model struct {
 	steer     []string
 	subtree   bool
 	// bcast are the sessions the broadcast being typed reaches.
-	bcast       []string
+	bcast []string
+	// swPick are the sessions the login being typed moves.
+	swPick      []core.Live
 	openURL     func(string) error
 	page        *viewPage
 	core        *core.Core
@@ -502,6 +505,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		return m, m.refresh(true)
+	case switchPlannedMsg:
+		return m.switchPlanned(msg)
+	case switchedManyMsg:
+		return m.switchedMany(msg)
 	case weighedMsg:
 		if msg.err != nil {
 			m.message = "error: " + msg.err.Error()
@@ -1163,6 +1170,9 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if k.String() == broadcastKey {
 		return m.startBroadcast()
 	}
+	if k.String() == switchManyKey {
+		return m.startSwitchMany()
+	}
 	if k.String() == "B" {
 		r, _ := m.selected()
 		return m.openPanel(panelProfiles, r)
@@ -1697,6 +1707,8 @@ func (m Model) inputKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return in.then(m, text)
 		case inBroadcast:
 			return m.broadcast(text)
+		case inSwitchMany:
+			return m.planSwitchMany(text)
 		case inPRFeedback:
 			if text == "" || m.prFeedback == nil {
 				return m, nil

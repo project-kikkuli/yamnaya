@@ -319,7 +319,7 @@ func (m Model) footer() []string {
 	if m.mode == modeInput {
 		repo := filepath.Base(m.newL.Repo)
 		label := map[inputKind]string{inAnswer: "answer " + m.inLabel, inDismiss: "dismiss " + m.inLabel + " because", inRename: "rename to", inName: "rename " + m.inLabel + " to", inFilter: "filter",
-			inDismissLater: "dismiss every item of an ended goal because", inLater: "later (1h, t tonight, m tomorrow)", inPanel: m.panelLabel(), inPRFeedback: "send PR feedback " + m.inLabel, inSend: "send " + m.inLabel, inBroadcast: "broadcast to " + m.inLabel,
+			inDismissLater: "dismiss every item of an ended goal because", inLater: "later (1h, t tonight, m tomorrow)", inPanel: m.panelLabel(), inPRFeedback: "send PR feedback " + m.inLabel, inSend: "send " + m.inLabel, inBroadcast: "broadcast to " + m.inLabel, inSwitchMany: "switch " + m.inLabel,
 			inNew: "new " + m.newL.Harness + " session in " + repo + ", prompt", inNewRepo: m.pickLabel(),
 			inPhases: "phases of " + m.inLabel + " (a, b, c)", inVibe: "vibe of " + m.inLabel + " (any fitting place: why)",
 			inGoal: "new " + m.newL.Harness + " goal in " + repo + ", in your words", inChief: "new " + m.newL.Harness + " " + m.inLabel + ", its name",
@@ -1420,6 +1420,9 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
    !            broadcast: send one message to every live agent under the cursor's level: a goal, a chief
                 and everything below it, a session, a mission, a repository, the view you drilled into;
                 on the needs-you rows at the top, every agent. The prompt names the scope and agent count
+   @            switch login: move the sessions marked with space, else every agent ! would reach, to the login
+                typed (an id, label, claude/id or codex/id), to claude or codex, or, left empty, to the login with
+                the most quota left; lists every move and asks y/n first, then shows how each one went
    S            on a goal or chief: edit what it is about in $EDITOR; saving makes the next numbered
                 revision, which shows "steer rN not adopted" until its manager runs ym goal adopt;
                 on a mission: split a merged mission back out

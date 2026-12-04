@@ -538,6 +538,7 @@ Agent questions, manager answers and other automated instructions are durable su
 | | `ym disk reclaim [--tier N] [--dry-run]` | run one reclaim pass now at low priority; `--tier` forces a tier past the 25% target |
 | | `ym disk auto [--on\|--off] [--free PCT] [--every D] [--worktree-idle D] [--build-idle D]` | show or set `ym serve`'s automatic pass, which frees only what is provably dead |
 | | `ym switch <session> --to claude\|codex [--relaunch]` | port a session to the other harness |
+| | `ym switch [<session\|goal\|chief>,...] [--from LOGIN] [--host H] [--goal ID] [--profile ID] [--to claude\|codex]` | move many sessions to another login or harness at once |
 | Usage | `ym usage [--top N]` / `ym limits` / `ym health` | spend, limit windows, weekly item health |
 | Drift | `ym health drift [--since D] [file...]` | replay this machine's transcripts and list each time an agent was busy going nowhere |
 | Hosts | `ym remote install <host>` / `ym remote <host> [args]` / `ym remote rename <host> [nickname]` / `ym remote forget <host>` | see Remote hosts |
@@ -567,6 +568,7 @@ You never need these commands by hand: `ym` opens the board, and every one of th
 | `ym goal close` | `d` |
 | `ym off`, `ym on` | `z` |
 | `ym switch --to` / `--profile` | `T` / `B` on the session |
+| `ym switch --from` / many sessions | `space` marks, then `@` |
 | `ym profiles`, `add`, `login`, `default`, `remove` | `B` |
 | `ym launched`, `ym revive` | `E`; `enter` on an exited row also revives |
 | `ym remote <host>`, `ym remote install`, `ym remote rename`, `ym remote forget`, `ym remote repair`, `ym relay`, `ym relay drop`, `ym owner-host` | `H` |
@@ -600,6 +602,8 @@ From a shell: `ym profiles add claude personal --label Personal --root ~/.claude
 Use `--profile <id>` with `ym new`, `ym goal`, and `ym chief`. The board cycles launch profiles with Shift-Tab. Unspecified launches inherit a usable parent profile or choose deterministically among profiles without a known exhausted pool, trying the launch default first. Profile and subscription identity are separate: aliases of the same provider principal/workspace share quota; missing identity or quota is shown as unknown.
 
 `ym switch <session-or-launch> --profile <id>` resumes a conversation using another login: at once when it is idle, exited or at a verified quota stop, otherwise when it ends its turn; background subagents and shells end with the switch and the resume note lists them. A queued switch shows on the session's row, with its blocker if one stops it, and `ym revive` applies one left on an exited session, while killing or landing the session closes it. `--profile auto` chooses a different verified pool. Background failover waits for a structured subscription exhaustion plus the session's own turn end, records attempted pools, and resumes with an instruction to inspect prior tool effects before continuing. It does not replay the previous prompt. Exactly-once tool execution cannot be guaranteed by a native resume.
+
+Several sessions, or `--from`, `--host` or `--goal`, switch every match at once, on this host and every host ym remote reaches. `--from` takes a login id, label or account and matches every login of that account, so `--from claude/default` also catches a pooled login of the same account. Each session moves to its own host's login of the `--profile` account, or, with no `--profile`, to the account of `--to`'s harness (else its own) with the most quota left in `ym limits`, never the one it is on. ym lists every move and asks y/n; `--dry-run` only lists, `--yes` skips the question, and each session's outcome prints after. On the board, `space` marks sessions or goals and `@` does the same for them, or, with nothing marked, for every agent `!` would reach.
 
 Managed Codex sessions own a private native app-server and remote TUI connection, with an explicit supervisor tool-output transport. Native session identity is isolated from the session that launched it. An uncertain startup receipt leaves the server and TUI alive; it is not treated as a confirmed rejection.
 
