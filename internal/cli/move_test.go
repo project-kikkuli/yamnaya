@@ -76,6 +76,7 @@ func moveAndCheck(t *testing.T, cloned bool) {
 	}
 	ended, _ := from.records.Find(rec.Key)
 	ended.Arrival = "token"
+	from.core.ServeSync(core.RelaySync{From: "owner", As: "here"})
 	if err := from.core.Store.Link("s1", "its-manager"); err != nil {
 		t.Fatal(err)
 	}
@@ -98,11 +99,12 @@ func moveAndCheck(t *testing.T, cloned bool) {
 	t.Setenv("HOME", there)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	to := testLauncher(t, filepath.Join(base, "state-there"))
+	to.core.ServeSync(core.RelaySync{From: "owner", As: "there"})
 	if _, err := to.arrive(dir); err != nil {
 		t.Fatal(err)
 	}
 
-	if lin, err := to.core.Store.Lineage(); err != nil || lin.Parent["s1"] != core.RemoteKey(from.core.SelfName(), "its-manager") {
+	if lin, err := to.core.Store.Lineage(); err != nil || lin.Parent["s1"] != "here/its-manager" {
 		t.Errorf("arrived with spawner %q %v, want its manager on the host it left", lin.Parent["s1"], err)
 	}
 	moved := filepath.Join(there, "dev", "repo-wt-task")
