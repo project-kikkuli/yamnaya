@@ -61,11 +61,7 @@ func RecordClaudeLimits(stateDir string, in io.Reader, now time.Time) error {
 		return fmt.Errorf("statusline root disagrees with selected profile")
 	}
 	if account, bound := os.LookupEnv("YAMNAYA_ACCOUNT"); bound {
-		if account == p.Account {
-			p.Account = account
-		} else {
-			p.Account = ""
-		}
+		p.Account = account
 	}
 
 	return RecordProfileLimits(stateDir, p, in, now)

@@ -99,38 +99,58 @@ func rulesFiles(home string, list []string) ([]RulesFile, error) {
 	return out, nil
 }
 
-// loginPool is this host's own logins that a pool carries, each under the id every host knows it by.
+// loginPool is this host's own logins that a pool carries. Each account goes under the id its email names, whichever of this
+// host's profiles holds it, and again under the id of each named profile that holds it, so logging a profile into another account
+// moves no other host's profile off the account it ran.
 func loginPool(ps []Profile) []PooledLogin {
 	var out []PooledLogin
-	accounts := map[string]bool{}
+	ids := map[string]bool{}
+	add := func(l PooledLogin) {
+		if l.ID == "" || ids[l.Harness+"/"+l.ID] {
+			return
+		}
+		ids[l.Harness+"/"+l.ID] = true
+		out = append(out, l)
+	}
 	for _, p := range ps {
 		if p.Pushed {
 			continue
 		}
 		var l PooledLogin
-		var account, email string
+		var email string
 		ok := false
 		if p.Harness == "codex" {
 			b, err := os.ReadFile(filepath.Join(p.Root, "auth.json"))
 			if err == nil {
-				l.Auth, account, email, ok = stripRefresh(b)
+				l.Auth, _, email, ok = stripRefresh(b)
 			}
 		} else {
-			l.Auth, l.Account, account, email, ok = stripClaude(p)
+			l.Auth, l.Account, _, email, ok = stripClaude(p)
 		}
-		if !ok || accounts[account] {
+		if !ok {
 			continue
 		}
-		accounts[account] = true
-		l.Harness, l.ID, l.Label = p.Harness, p.ID, p.Label
-		if l.ID == "default" {
-			l.ID, l.Label, l.Default = slug(email), email, true
-		}
-		if l.ID != "" {
-			out = append(out, l)
+		l.Harness, l.Default = p.Harness, p.ID == "default"
+		byAccount := l
+		byAccount.ID, byAccount.Label = slug(email), email
+		add(byAccount)
+		if p.ID != "default" {
+			l.Default, l.ID, l.Label = false, p.ID, p.Label
+			add(l)
 		}
 	}
 	return out
+}
+
+// pooledAccount is the account a pooled login carries, as Identity names it.
+func pooledAccount(l PooledLogin) string {
+	if l.Harness == "codex" {
+		account, _ := codexAccount(l.Auth)
+		return account
+	}
+	raw, _ := json.Marshal(map[string]json.RawMessage{"oauthAccount": l.Account})
+	account, _ := claudeAccount(raw)
+	return account
 }
 
 // stripClaude is a Claude login with its refresh token blanked and its MCP logins left out, with the oauthAccount that names it.
@@ -314,27 +334,41 @@ func Apply(dir, home string, b Bundle) error {
 	return Write(digestPath(dir), []byte(b.Digest+"\n"))
 }
 
-// applyDefaults makes this host's default login of each harness the owner's host's default one.
+// applyDefaults keeps each harness's default login on the account it holds while the pool carries that account, refreshing its
+// token from the pool; a default whose account the pool lacks takes the owner's host's default.
 func applyDefaults(dir string, b Bundle) error {
 	ps, err := Load(dir)
 	if err != nil {
 		return err
 	}
-	for _, l := range b.Logins {
-		if !l.Default {
-			continue
-		}
-		p, err := Find(ps, l.Harness, "default")
+	for _, harness := range []string{"claude", "codex"} {
+		p, err := Find(ps, harness, "default")
 		if err != nil {
 			return err
 		}
-		if l.Harness == "codex" {
-			if err := Write(filepath.Join(p.Root, "auth.json"), l.Auth); err != nil {
+		var take *PooledLogin
+		for i, l := range b.Logins {
+			if l.Harness != harness {
+				continue
+			}
+			if p.Account != "" && pooledAccount(l) == p.Account {
+				take = &b.Logins[i]
+				break
+			}
+			if l.Default && take == nil {
+				take = &b.Logins[i]
+			}
+		}
+		if take == nil {
+			continue
+		}
+		if harness == "codex" {
+			if err := Write(filepath.Join(p.Root, "auth.json"), take.Auth); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := takeClaudeLogin(p, l); err != nil {
+		if err := takeClaudeLogin(p, *take); err != nil {
 			return err
 		}
 	}

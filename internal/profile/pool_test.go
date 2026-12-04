@@ -420,3 +420,59 @@ func TestAProxyBaseURLKeepsTheDefaultLoginsIdentityAndAKeyHidesIt(t *testing.T) 
 		})
 	}
 }
+
+func TestALoginOnTheOwnersDefaultMovesNoHostOffTheAccountItRan(t *testing.T) {
+	src := isolated(t)
+	noKeychain(t)
+	home := t.TempDir()
+	mine := os.Getenv("CLAUDE_CONFIG_DIR")
+	claudeLogin(t, mine, filepath.Join(mine, ".claude.json"), "personal", "rt-p", time.Now().Add(7*time.Hour))
+	adaptive := filepath.Join(t.TempDir(), "adaptive")
+	claudeLogin(t, adaptive, filepath.Join(adaptive, ".claude.json"), "work", "rt-w", time.Now().Add(7*time.Hour))
+	kept := filepath.Join(t.TempDir(), "kept")
+	claudeLogin(t, kept, filepath.Join(kept, ".claude.json"), "personal", "rt-p2", time.Now().Add(7*time.Hour))
+	for id, root := range map[string]string{"claude-adaptive": adaptive, "personal": kept} {
+		if err := Add(src, Profile{Harness: "claude", ID: id, Root: root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := BuildBundle(src, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostClaude := filepath.Join(t.TempDir(), "host-claude")
+	t.Setenv("CLAUDE_CONFIG_DIR", hostClaude)
+	dst := filepath.Join(t.TempDir(), "host")
+	if err := Apply(dst, t.TempDir(), b); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("CLAUDE_CONFIG_DIR", mine)
+	claudeLogin(t, mine, filepath.Join(mine, ".claude.json"), "work", "rt-w2", time.Now().Add(8*time.Hour))
+	after, err := BuildBundle(src, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", hostClaude)
+	if err := Apply(dst, t.TempDir(), after); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"claude-adaptive": "claude/work/org-work", "work-example-com": "claude/work/org-work",
+		"personal": "claude/personal/org-personal", "personal-example-com": "claude/personal/org-personal"}
+	for id, account := range want {
+		p, err := Find(got, "claude", id)
+		if err != nil || p.Account != account {
+			t.Fatalf("host claude/%s = %+v %v, want account %s", id, p, err, account)
+		}
+		if _, err := os.Stat(filepath.Join(p.Root, ".credentials.json")); err != nil {
+			t.Fatalf("host claude/%s has no login: %v", id, err)
+		}
+	}
+	if def, _ := Find(got, "claude", ""); def.Account != "claude/personal/org-personal" {
+		t.Fatalf("host default moved to %q with the owner's login", def.Account)
+	}
+}

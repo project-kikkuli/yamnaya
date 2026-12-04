@@ -452,3 +452,16 @@ func TestUnchangedUsageAddsUpToTheSameDollarsEveryBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestALimitReadingCountsForTheAccountItsSessionRanAs(t *testing.T) {
+	m := meter(t)
+	t.Setenv("YAMNAYA_ACCOUNT", "claude/before/org")
+	limits := fmt.Sprintf(`{"rate_limits":{"seven_day":{"used_percentage":96,"resets_at":%d}}}`, ts.Add(48*time.Hour).Unix())
+	if err := RecordClaudeLimits(m.StateDir, strings.NewReader(limits), ts); err != nil {
+		t.Fatal(err)
+	}
+	got := KnownLimits(m.StateDir, ts)
+	if len(got) != 1 || got[0].Account != "claude/before/org" {
+		t.Fatalf("limits %+v, want the reading under the session's account", got)
+	}
+}
