@@ -31,7 +31,12 @@ func TestReplyKeyReturnsConflictsAndComposesOtherPRFeedback(t *testing.T) {
 				if got.mode != modeInput || got.inKind != inPRFeedback {
 					t.Fatal("feedback composer missing")
 				}
-				got = press(t, got, "please preserve the existing layout", "enter")
+				got = press(t, got, "paste:please preserve the existing layout")
+				_, send := got.inputKey(keyOf("enter"))
+				if send == nil {
+					t.Fatal("no feedback delivery")
+				}
+				send()
 				if len(l.sent) != 1 || !strings.Contains(l.sent[0], "please preserve the existing layout") {
 					t.Fatalf("delivery %+v", l.sent)
 				}
