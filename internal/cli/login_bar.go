@@ -629,8 +629,8 @@ func (l launcher) destination(dir string, a failoverAttempt, ps []profile.Profil
 	}
 	usable := usableLogins(dir, a, ps, limits, now)
 	same := slices.DeleteFunc(slices.Clone(usable), func(p profile.Profile) bool { return p.Harness != e.Harness })
-	_, unanswered := l.loginChecks(same, e.Account)
-	answering := slices.DeleteFunc(slices.Clone(same), func(p profile.Profile) bool { return unanswered[loginKey(p)] })
+	signedOut, unanswered := l.loginChecks(same, e.Account)
+	answering := slices.DeleteFunc(slices.Clone(same), func(p profile.Profile) bool { return signedOut[loginKey(p)] || unanswered[loginKey(p)] })
 	if target, err := failoverTarget(answering, e, cwd); err == nil {
 		return target, nil
 	}
@@ -654,15 +654,26 @@ func (l launcher) destination(dir string, a failoverAttempt, ps []profile.Profil
 // of those two, or its own answer that it is signed out. Anything else is unknown, and the conversation waits with this error as its reason.
 func (l launcher) portGate(dir string, a failoverAttempt, ps []profile.Profile, e core.Exhaustion, limits []core.Limit, now time.Time) error {
 	source := profile.Profile{Harness: e.Harness, ID: profile.ID(e.Profile), Account: e.Account}
+	var held error
 	if barredUntil(dir, source, limits, now).IsZero() {
-		return fmt.Errorf("its own login %s has usage again", source.ID)
+		held = fmt.Errorf("its own login %s has usage again", source.ID)
+	} else if (a.On != e.Account || l.turnSince(a)) && !barEvidence(dir, source, limits, now) {
+		held = fmt.Errorf("the bar on login %s is one stop's guess, so ym tries it again %s", source.ID, quotaReset(barredUntil(dir, source, limits, now)))
 	}
-	if (a.On != e.Account || l.turnSince(a)) && !barEvidence(dir, source, limits, now) {
-		return fmt.Errorf("the bar on login %s is one stop's guess, so ym tries it again %s", source.ID, quotaReset(barredUntil(dir, source, limits, now)))
+	sourceOut := held != nil && l.answersSignedOut(ps, source)
+	if held != nil && !sourceOut {
+		return held
+	}
+	// A signed-out source shares no pool with the logins of its account, so each of those must show it cannot take the conversation too.
+	sibling := func(p profile.Profile) bool {
+		if sourceOut {
+			return profile.ID(p.ID) != source.ID
+		}
+		return p.Account == "" || p.Account != e.Account
 	}
 	var unknown []profile.Profile
 	for _, p := range ps {
-		if p.Harness == e.Harness && (p.Account == "" || p.Account != e.Account) && !barEvidence(dir, p, limits, now) {
+		if p.Harness == e.Harness && sibling(p) && !barEvidence(dir, p, limits, now) {
 			unknown = append(unknown, p)
 		}
 	}

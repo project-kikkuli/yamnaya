@@ -292,7 +292,7 @@ func (l launcher) RecoverProfiles(b core.Board) error {
 			continue
 		}
 		for _, s := range b.Sessions {
-			if s.Remote != "" || s.Harness != m.Source.Harness || s.ID != m.Source.Session || s.Profile != m.Destination.ID {
+			if s.Remote != "" || s.Harness != m.Source.Harness || s.Harness != m.Destination.Harness || s.ID != m.Source.Session || s.Profile != m.Destination.ID {
 				continue
 			}
 			if s.Harness == "codex" {

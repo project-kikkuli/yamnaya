@@ -43,7 +43,7 @@ const wireBudget = time.Second
 const wireIdle = "✻ Done\n────────────────\n❯ \n────────────────\n"
 
 const wireClaude = `#!WIRE_BASH
-case " $* " in *" auth status "*|*" login status "*) echo x >> "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/status-calls"; while [ -f "$CLAUDE_CONFIG_DIR/hang" ]; do sleep 0.2; done; [ -f "$CLAUDE_CONFIG_DIR/five" ] && sleep "$(cat "$CLAUDE_CONFIG_DIR/five")"; [ -f "$CLAUDE_CONFIG_DIR/slow" ] && { d=$(cat "$CLAUDE_CONFIG_DIR/slow"); rm "$CLAUDE_CONFIG_DIR/slow"; sleep "$d"; }; [ -f "$CLAUDE_CONFIG_DIR/fail" ] && exit 3; [ -f "$CLAUDE_CONFIG_DIR/killed" ] && kill -9 $$; [ -f "$CLAUDE_CONFIG_DIR/out" ] && { printf '%s\n' '{"loggedIn":false,"authMethod":"none"}'; exit 1; }; printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0;; esac
+case " $* " in *" auth status "*|*" login status "*) r=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; [ "${0##*/}" = codex ] && r=$CODEX_HOME; echo x >> "$r/status-calls"; while [ -f "$r/hang" ]; do sleep 0.2; done; [ -f "$r/five" ] && sleep "$(cat "$r/five")"; [ -f "$r/slow" ] && { d=$(cat "$r/slow"); rm "$r/slow"; sleep "$d"; }; [ -f "$r/fail" ] && exit 3; [ -f "$r/killed" ] && kill -9 $$; [ -f "$r/out" ] && { printf '%s\n' '{"loggedIn":false,"authMethod":"none"}'; exit 1; }; printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0;; esac
 owned() { local row; if [ -r /proc/self/stat ]; then read -r row < /proc/self/stat || return; row=${row##*) }; set -- $row; row=$2; else kill -0 "$main" 2>/dev/null; return; fi; [ "${row// /}" = "$main" ]; }
 ms() { local us=${EPOCHREALTIME/[.,]/}; echo $((us / 1000)); }
 if stat -c %y / >/dev/null 2>&1; then mtime() { stat -c %y "$1"; }; else mtime() { stat -f %Fm "$1"; }; fi

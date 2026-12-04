@@ -577,37 +577,45 @@ func (l launcher) Failover(b core.Board) error {
 			note += " Inspect filesystem effects before continuing the unfinished work, and do not blindly replay the previous prompt."
 		}
 		out, switchErr := l.failoverSwitch(rec, target, note, fmt.Sprintf("the %s login %s is out of its subscription limit until %s", e.Harness, profile.ID(e.Profile), when))
-		var deferred *core.LaunchDeferred
-		switch {
-		case errors.As(switchErr, &deferred):
-			a.State.Status, a.State.Reason = "capacity", deferred.Reason
-			delete(a.Failed, target.Account)
-			delete(a.Why, target.Account)
-		case errors.Is(switchErr, profile.ErrOperationBusy), errors.Is(switchErr, errStatusUnanswered), errors.Is(switchErr, errPortHeld):
-			a.State.Status = "blocked"
-			a.State.Target = ""
-			a.State.Reason = switchErr.Error()
-		case switchErr != nil:
-			a.State.Status = "blocked"
-			a.State.Reason = switchErr.Error()
-			a.failed(target.Account, b.At.Add(core.QuotaRecheck), switchErr)
-		case out.Queued:
-			a.State.Status = "queued"
-			a.State.Reason = out.Message
-		default:
-			a.State.Status = "switched"
-			a.State.Profile = target.ID
-			a.State.Account = target.Account
-			if l.core != nil {
-				l.core.ResumedNow()
-			}
-		}
+		l.landSwitch(&a, target, out, switchErr, b.At)
 		if err = saveFailover(dir, e.Harness, a); err != nil {
 			return err
 		}
 	}
+	if err := l.moveSignedOut(dir, ps, b, byID, killed); err != nil {
+		return err
+	}
 	notices = append(notices, l.settleLogins(dir, ps, b, all, showing, unlooked))
 	return errors.Join(notices...)
+}
+
+// landSwitch records on a how ym's own switch to target went.
+func (l launcher) landSwitch(a *failoverAttempt, target profile.Profile, out core.SwitchOutcome, switchErr error, now time.Time) {
+	var deferred *core.LaunchDeferred
+	switch {
+	case errors.As(switchErr, &deferred):
+		a.State.Status, a.State.Reason = "capacity", deferred.Reason
+		delete(a.Failed, target.Account)
+		delete(a.Why, target.Account)
+	case errors.Is(switchErr, profile.ErrOperationBusy), errors.Is(switchErr, errStatusUnanswered), errors.Is(switchErr, errPortHeld):
+		a.State.Status = "blocked"
+		a.State.Target = ""
+		a.State.Reason = switchErr.Error()
+	case switchErr != nil:
+		a.State.Status = "blocked"
+		a.State.Reason = switchErr.Error()
+		a.failed(target.Account, now.Add(core.QuotaRecheck), switchErr)
+	case out.Queued:
+		a.State.Status = "queued"
+		a.State.Reason = out.Message
+	default:
+		a.State.Status = "switched"
+		a.State.Profile = target.ID
+		a.State.Account = target.Account
+		if l.core != nil {
+			l.core.ResumedNow()
+		}
+	}
 }
 
 // forgetOwnStop clears the kill mark of a stop ym made itself, so what later reads the mark sees only an owner's.
