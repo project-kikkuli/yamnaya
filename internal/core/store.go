@@ -90,6 +90,10 @@ type Item struct {
 	History     []Event
 	// Host is the host whose ym holds the item when that is not this one.
 	Host string
+	// RunOn is OwnerRef for a chore the owner approves to run on the owner's host: RunScript is a path there, RunBlock the commands.
+	RunOn, RunScript, RunBlock string
+	// Approved is when the owner approved the run; its worker's report answers the item.
+	Approved time.Time
 }
 
 type Event struct {
@@ -313,6 +317,10 @@ func OpenStore(path string) (*Store, error) {
 	if err := docPageWatch(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate doc pages: %w", err)
+	}
+	if err := addColumns(db, `ym_items run_on TEXT NOT NULL DEFAULT ''`, `ym_items run_script TEXT NOT NULL DEFAULT ''`, `ym_items run_block TEXT NOT NULL DEFAULT ''`, `ym_items approved_at TEXT`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate item runs: %w", err)
 	}
 	if err := addColumns(db, `ym_goals name TEXT NOT NULL DEFAULT ''`, `ym_goals name_source TEXT NOT NULL DEFAULT ''`, `ym_steers author_name TEXT NOT NULL DEFAULT ''`); err != nil {
 		db.Close()

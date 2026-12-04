@@ -28,6 +28,12 @@ func (c *Core) ItemText(it Item) string {
 		line("snoozed until", it.SnoozeUntil.Local().Format("Jan 2 15:04"))
 	}
 	line("action", it.Action)
+	if it.RunOn != "" {
+		line("runs on the owner's host", it.RunPayload())
+	}
+	if !it.Approved.IsZero() {
+		line("approved", it.Approved.Local().Format("Jan 2 15:04"))
+	}
 	line("rec", it.Rec)
 	for _, o := range it.Options {
 		line("option", o.Label+" = "+o.Effect)

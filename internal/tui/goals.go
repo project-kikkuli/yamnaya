@@ -492,6 +492,8 @@ func queueKeys(n core.Need, later bool) string {
 		keys = append(keys, "a accept rec")
 	case core.CheckMerge:
 		keys = append(keys, "a merge")
+	case core.CheckRun:
+		keys = append(keys, "a approve & run")
 	}
 	switch {
 	case n.Item != nil:

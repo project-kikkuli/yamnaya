@@ -164,7 +164,10 @@ func (c *Core) ReportAssignment(session, id, summary string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return seq, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return seq, c.answerRun(a.Source, summary)
 }
 
 // assignmentNote ends a worker's launch prompt: it does the work itself and reports it to settle the assignment.

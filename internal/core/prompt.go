@@ -57,7 +57,7 @@ func (c *Core) managerPrompt(sb *strings.Builder, o Org, m Manager) {
 	sb.WriteString("- See your agents with ym sessions; message one with ym send <session> <text>.\n")
 	c.briefRules(sb, m)
 	c.steerRules(sb, m)
-	fmt.Fprintf(sb, "- Escalate only what is beyond your authority (a merge you may not do, a chore only a human can do, a change to the goal itself) with ym item add, or ym item escalate '<#key>' for an agent's ask you cannot settle; it goes to %s, never around it. Keep working on everything else meanwhile.\n", c.boss(o, m))
+	fmt.Fprintf(sb, "- Escalate only what is beyond your authority (a merge you may not do, a chore only a human can do, a change to the goal itself) with ym item add, or ym item escalate '<#key>' for an agent's ask you cannot settle; it goes to %s, never around it. Keep working on everything else meanwhile. Commands that must run on the owner's host, such as prod writes, go as ym item add --kind chore --run-on owner --block '<commands>' (or --script <path there>): the owner approves with one key and ym runs exactly that there, so never file a chore asking the owner to run them.\n", c.boss(o, m))
 	sb.WriteString(ownerHostStep)
 	sb.WriteString(escalate)
 	sb.WriteString(wakeRules)

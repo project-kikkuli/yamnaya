@@ -1270,6 +1270,12 @@ func (m Model) whyView() string {
 	if it.Action == "chat" {
 		b.WriteString(pal.yellow.Render("Action in the originating chat · o opens it, O opens beside") + "\n\n")
 	}
+	if it.RunOn != "" {
+		if it.Runnable() {
+			b.WriteString(pal.yellow.Render("Approve and run on the owner's host · a approves, x rejects with a reason") + "\n\n")
+		}
+		b.WriteString(" " + pal.bold.Render("runs") + "\n" + indentLines(it.RunPayload(), "   ") + "\n\n")
+	}
 	field := func(k, v string) {
 		if v != "" {
 			b.WriteString(" " + pal.bold.Render(k) + "  " + v + "\n")
@@ -1613,4 +1619,8 @@ func (m Model) whySections() []treeNode {
 		out = append(out, textSection("item/"+it.Key()+"/history", "history", b.String()))
 	}
 	return out
+}
+
+func indentLines(text, pad string) string {
+	return pad + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n"+pad)
 }

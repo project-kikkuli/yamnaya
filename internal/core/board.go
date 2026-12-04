@@ -1209,7 +1209,7 @@ func needs(b Board) (live, later []Need) {
 		p := &b.Projects[i]
 		for j := range p.Items {
 			it := &p.Items[j]
-			if it.Recipient != Owner || (it.State != ItemOpen && it.State != ItemSnoozed) {
+			if it.Recipient != Owner || (it.State != ItemOpen && it.State != ItemSnoozed) || !it.Approved.IsZero() {
 				continue
 			}
 			n := Need{Item: it, Project: p.Key}

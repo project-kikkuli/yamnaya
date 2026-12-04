@@ -21,6 +21,16 @@ Never yours to decide silently, so file them: authorization to build, merging (e
 
 A step that needs credentials or tools only the owner's host has, such as the owner's cloud logins, keychain or warehouse access, goes to the owner's host instead of a chore. A manager or chief runs `ym new --host owner --repo <repo> "<narrow prompt>"`; the worker starts on the owner's host and its result returns through `ym goal report`. A worker asks its manager, and a manager its chief, to send the step. Only a login that needs the owner's own browser stays a chore.
 
+Commands only the owner may approve, such as prod writes, that must run on the owner's host are never a "run this on your laptop" chore. File them as a run item that carries exactly what runs, as a block or as a path on the owner's host:
+
+```
+ym item add --kind chore --run-on owner --block '<commands>' \
+  --question "<what it does and why>" --do "<imperative>" --impact prod
+ym item add --kind chore --run-on owner --script <path on the owner's host> ...
+```
+
+The owner approves it with one key (`a` on its row, or `ym item approve <id>` outside any agent session) and rejects it with `x` and a reason (`ym item reject <id> <reason>`). On approval ym starts a worker on the owner's host that runs exactly that payload; its report comes back as the item's answer, and a rejection comes back as a dismissal. Approval is always the owner's keypress, never an agent's. A chore that asks the owner to run something on their own host without `--run-on` is refused.
+
 ## Waiting on the go-ahead is an item
 
 Whenever you wait on authorization to build ("PLEASE GO IMPLEMENT THIS"), file a `go` item instead of asking in chat:
@@ -47,7 +57,7 @@ ym item add --kind decision|default|chore|go --question "<one line>" \
 
 - `decision`: you need a choice before continuing.
 - `default`: you will proceed with `--rec` unless the owner vetoes it.
-- `chore`: an action only a human can take (login, approval, payment).
+- `chore`: an action only a human can take (login, approval, payment); commands for the owner's host go with `--run-on owner`, as above.
 - `go`: you wait on the owner's go-ahead to build; see above.
 - `--blocks`: how many pieces of your work wait on the answer.
 - `--do`: the words of the owner's queue row, stating the rec as an action ("fix QA-51 in qa-hub"). The check mark on a decision does what these words say, by answering with `--rec`, so write the answer, not the question: a `--do` that asks (it opens with a word like pick, decide, review or which, or ends in `?`) shows `▸` instead. A decision or chore bound for the owner without `--do` is refused, the same way a decision without `--rec` is. `ym item prepare` takes `--do`, `--impact` and `--minutes` too.

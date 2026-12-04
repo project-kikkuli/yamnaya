@@ -59,9 +59,33 @@ func itemCmd(with, withHosts func(runFunc) func(*cobra.Command, []string) error)
 			return nil
 		}),
 	}, &cobra.Command{
-		Use:   "dismiss <id> <reason>",
-		Short: "Dismiss an item for good",
-		Args:  cobra.MinimumNArgs(2),
+		Use:   "approve <id>",
+		Short: "Approve a run item: a worker on the owner's host runs exactly its script or block, and its report answers the item; only the owner approves, never an agent session",
+		Args:  cobra.ExactArgs(1),
+		RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+			if _, err := e.caller(); err == nil {
+				return errors.New("only the owner approves a run: press a on its board row, or run ym item approve outside any agent session")
+			}
+			b, err := e.core.Board()
+			if err != nil {
+				return err
+			}
+			key, err := e.itemKey(b, args[0])
+			if err != nil {
+				return err
+			}
+			it, out, err := e.core.ApproveRun(key)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s approved, %s\n", it.ID, out)
+			return nil
+		}),
+	}, &cobra.Command{
+		Use:     "dismiss <id> <reason>",
+		Aliases: []string{"reject"},
+		Short:   "Dismiss an item for good; ym item reject does the same for a run, and the reason goes back to its filer",
+		Args:    cobra.MinimumNArgs(2),
 		RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
 			b, err := e.core.Board()
 			if err != nil {
@@ -288,6 +312,9 @@ func itemCreateCmd(with func(runFunc) func(*cobra.Command, []string) error, revi
 		}),
 	}
 	cmd.Flags().StringVar(&it.Action, "action", "", "chat when the owner must act in the originating conversation")
+	cmd.Flags().StringVar(&it.RunOn, "run-on", "", core.OwnerRef+" for a chore the owner approves with one key and ym runs on the owner's host; needs --script or --block")
+	cmd.Flags().StringVar(&it.RunScript, "script", "", "with --run-on: the path, on the owner's host, of the commands to run")
+	cmd.Flags().StringVar(&it.RunBlock, "block", "", "with --run-on: the commands to run, exactly as the owner approves them")
 	cmd.Flags().StringVar(&to, "to", "", "owner marks an ask only the owner can settle; it still climbs through your manager and chiefs, and the top one escalates it")
 	if review {
 		cmd.Use, cmd.Short, cmd.Args = "review <document>", "Request the owner's review of a document link or path; keeps one durable item until answered or dismissed", cobra.ExactArgs(1)

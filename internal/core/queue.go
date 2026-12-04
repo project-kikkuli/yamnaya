@@ -382,6 +382,8 @@ const (
 	CheckGo
 	CheckAccept
 	CheckMerge
+	// CheckRun approves a run item: a worker on the owner's host runs exactly its payload.
+	CheckRun
 )
 
 // Check is what the check mark does for this row. An item answers with its do-line, and only a do-line that answers, so nothing hidden
@@ -419,6 +421,9 @@ func (n Need) Accept() Check {
 	if c := n.Check(); c != CheckNone {
 		return c
 	}
+	if it := n.Item; it != nil && it.Runnable() {
+		return CheckRun
+	}
 	if it := n.Item; it != nil && it.Action == "" && (it.Kind == KindDecision || it.Kind == KindDefault) && it.Rec != "" {
 		return CheckAccept
 	}
@@ -444,6 +449,9 @@ func (c *Core) actOnRow(b Board, n Need, check Check) (string, error) {
 	case CheckGo:
 		it, d, err := c.Go(b, n.Item.Key())
 		return it.ID + " answered go ahead, " + d.String(), err
+	case CheckRun:
+		it, out, err := c.ApproveRun(n.Item.Key())
+		return it.ID + " approved, " + out, err
 	case CheckAccept:
 		it, d, err := c.Answer(b, n.Item.Key(), n.Item.Rec)
 		return it.ID + " answered with its rec, " + d.String(), err
@@ -792,6 +800,8 @@ func (n Need) Verb() string {
 		switch {
 		case n.Item.Action == "chat":
 			return "cht"
+		case n.Item.RunOn != "":
+			return "run"
 		case n.Item.Kind == KindGo:
 			return "go"
 		case n.Item.Kind == KindReview:

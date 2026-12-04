@@ -232,6 +232,10 @@ func (c *Core) AddOwnerItem(it Item) (Item, error) {
 }
 
 func (c *Core) file(b Board, berr error, it Item, owner bool) (Item, error) {
+	if err := checkOwnerRunChore(it); err != nil {
+		return it, err
+	}
+	owner = owner || it.RunOn != ""
 	if it.Scope == "" {
 		it.Scope = c.ScopeOf(b, it.Session)
 	}
