@@ -215,3 +215,27 @@ func TestOwnersOwnEscalationSkipsTheChain(t *testing.T) {
 		t.Fatalf("owner escalation: %+v, %v", got, err)
 	}
 }
+
+func TestAnAskWaitsForAChiefStillWaitingToLaunch(t *testing.T) {
+	w := newOrgWorld(t)
+	_, manager := w.goal(t, "land the platform", "/repo/platform")
+	chief := w.chief(t, "platform", manager.ID)
+	session := chief.Session
+	chief.Session = ""
+	if err := w.core.Store.SaveManager(chief); err != nil {
+		t.Fatal(err)
+	}
+	it := w.ask(t, manager.Session, "needs the owner's cloud login?")
+	if it.Recipient != chief.ID || slices.ContainsFunc(ownerItems(w.board(t)), func(i Item) bool { return i.Seq == it.Seq }) {
+		t.Fatalf("ask skipped the unlaunched chief: %+v", it)
+	}
+	w.dispatch(t)
+	chief.Session = session
+	if err := w.core.Store.SaveManager(chief); err != nil {
+		t.Fatal(err)
+	}
+	w.dispatch(t)
+	if !slices.ContainsFunc(w.handedTo(session), func(s string) bool { return strings.Contains(s, "needs the owner's cloud login?") }) {
+		t.Fatalf("the chief did not receive the ask once it launched: %v", w.claude.handed)
+	}
+}

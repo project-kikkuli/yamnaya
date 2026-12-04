@@ -93,9 +93,8 @@ func (o Org) Active(m Manager) bool {
 	return !m.Retired && !(hasGoal && g.Ended())
 }
 
-// Above is the first working manager or chief at or above id: one that is retired, stuck, never launched, or whose goal ended
-// is passed over, so work never waits on it. Owner when the climb runs out. A chief on another host ends the climb here; that
-// host climbs on if it cannot answer.
+// Above is the first manager or chief at or above id that is not retired, stuck or ended; one waiting to launch keeps its asks.
+// Owner when the climb runs out; a chief on another host ends it here, and that host climbs on.
 func (o Org) Above(id string) string {
 	seen := map[string]bool{}
 	for id != "" && !seen[id] {
@@ -107,7 +106,7 @@ func (o Org) Above(id string) string {
 		if !ok {
 			return Owner
 		}
-		if o.Active(m) && !m.Stuck() && m.Session != "" {
+		if o.Active(m) && !m.Stuck() {
 			return id
 		}
 		id = m.ParentID
@@ -307,7 +306,11 @@ func (c *Core) askManager(b Board, o Org, it Item) error {
 	if _, _, remote := SplitRemote(it.Recipient); remote {
 		return c.relayAsk(b, o, it)
 	}
-	return c.requestAction(b, o.Managers[it.Recipient].Session, "question", fmt.Sprintf("%s@%d", it.Key(), len(it.History)), askText(b, o, it))
+	to := o.Managers[it.Recipient].Session
+	if to == "" {
+		to = it.Recipient
+	}
+	return c.requestAction(b, to, "question", fmt.Sprintf("%s@%d", it.Key(), len(it.History)), askText(b, o, it))
 }
 
 func askerOf(o Org, session string) string {
