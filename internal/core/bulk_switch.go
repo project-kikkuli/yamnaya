@@ -207,7 +207,10 @@ func (c *Core) PlanSwitch(b Board, ss []Live, t SwitchTarget) []PlannedSwitch {
 		p := PlannedSwitch{Session: s, Harness: cmp.Or(t.Harness, s.Harness)}
 		here := hostLogins(b, s.Remote)
 		if t.Profile != "" {
-			accounts, _ := loginsNamed(b, t.Profile)
+			accounts, ids := loginsNamed(b, t.Profile)
+			if t.Harness == "" {
+				p.Harness = namedHarness(accounts, ids, s.Harness)
+			}
 			for _, l := range here {
 				if l.Harness == p.Harness && (l.ID == t.Profile || accounts[l.Harness+" "+l.Account]) {
 					p.Profile = l.ID
@@ -239,6 +242,24 @@ func (c *Core) PlanSwitch(b Board, ss []Live, t SwitchTarget) []PlannedSwitch {
 		out = append(out, p)
 	}
 	return out
+}
+
+// namedHarness is own when the named login is one of its, else the harness it is a login of.
+func namedHarness(accounts, ids map[string]bool, own string) string {
+	other := own
+	for k := range ids {
+		h, _, _ := strings.Cut(k, " ")
+		if h == own {
+			return own
+		}
+		other = h
+	}
+	for k := range accounts {
+		if h, _, _ := strings.Cut(k, " "); h == own {
+			return own
+		}
+	}
+	return other
 }
 
 func sameLogin(here []LoginProfile, s Live, id string) bool {

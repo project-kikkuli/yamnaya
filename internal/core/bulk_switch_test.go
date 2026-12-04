@@ -102,6 +102,8 @@ func TestSwitchPlanPicksEachHostsLoginOfTheTarget(t *testing.T) {
 			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "skip", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
 		{"most quota left takes the unmeasured account and skips exhausted and own ones", SwitchTarget{},
 			map[string]string{"lead": "claude/claude-adaptive", "mac-work": "claude/default", "box-pers": "claude/claude-adaptive", "box-codex": "skip", "bare-pers": "skip"}},
+		{"a login only the other harness has", SwitchTarget{Profile: "codex/default"},
+			map[string]string{"lead": "codex/default", "mac-work": "codex/default", "box-pers": "codex/default", "box-codex": "skip", "bare-pers": "skip"}},
 		{"other harness", SwitchTarget{Harness: "codex"},
 			map[string]string{"lead": "codex/default", "mac-work": "codex/default", "box-pers": "codex/default", "box-codex": "skip", "bare-pers": "skip"}},
 	} {
