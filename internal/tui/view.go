@@ -440,7 +440,7 @@ func (m Model) hints() string {
 	}
 	controls := m.sessionHints()
 	if m.width < 80 && m.detailPage() && m.mode != modeWhy {
-		return "pgup pgdn scroll · ↑↓ move · enter open · r reply · esc back · ? more"
+		return joinHints("pgup pgdn scroll · ↑↓ move", controls, "enter open · r reply · esc back · ? more")
 	}
 	if m.width < 80 && (m.mode == modeRepo || m.mode == modeDetail || m.mode == modeSession) {
 		return joinHints(controls, "↑↓ move · ← collapse/parent · → expand/child · enter open · ? more")
