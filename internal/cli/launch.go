@@ -111,7 +111,7 @@ func startArgv(rec launch.Record) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	prompt := rec.Prompt + slotNote
+	prompt := rec.Prompt + slotNote + "\n\n" + core.UnreadChatNotice
 	model := envModel(rec.Harness)
 	if rec.Harness == claude.Name {
 		argv := claude.Argv(b, "--session-id", rec.Session)
@@ -137,6 +137,9 @@ const slotNote = "\n\nRun every build, test run (even one package or one test), 
 
 // resumeArgv continues rec's conversation, with prompt as its next message unless it is empty.
 func resumeArgv(rec launch.Record, prompt string) ([]string, error) {
+	if prompt != "" {
+		prompt += "\n\n" + core.UnreadChatNotice
+	}
 	if rec.ConfigRoot != "" {
 		rec.Account = recordProfile(rec).Account
 	}
@@ -1203,6 +1206,11 @@ func (l launcher) restart(rec launch.Record, argv func(*launch.Record) ([]string
 	}
 	if l.core != nil && l.core.Store != nil && rec.Session != "" {
 		if err = l.core.Store.ClearKill(rec.Session); err != nil {
+			return nil, "", err
+		}
+	}
+	if l.core != nil && l.core.Store != nil && rec.Session != "" {
+		if err := l.core.QueueUnreadChatResume(rec.Session, rec.AttachedAt.UTC().Format(time.RFC3339Nano)); err != nil {
 			return nil, "", err
 		}
 	}

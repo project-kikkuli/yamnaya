@@ -76,7 +76,9 @@ type Facts struct {
 	Doing  Action
 	Result string
 	// ResultAt is when the agent wrote Result.
-	ResultAt time.Time
+	ResultAt      time.Time
+	PublicReply   string
+	PublicReplyAt time.Time
 	// Asked is the latest reply since the owner's last prompt that asks the owner something and every reply after it, "" when none.
 	Asked  string
 	Model  string

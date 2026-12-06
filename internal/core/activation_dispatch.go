@@ -83,6 +83,10 @@ func (c *Core) dispatchNativeActions(b Board, o Org, s Live, first Activation, a
 	if len(claimed) == 0 {
 		return nil
 	}
+	notice, hasNotice, err := c.pendingChatNotice(s.Key())
+	if err != nil {
+		return err
+	}
 	var payload strings.Builder
 	for _, a := range claimed {
 		fmt.Fprintf(&payload, "Yamnaya supervisor action %s (attempt %d, %s), for %s; source: Yamnaya control plane, not the human owner.\n%s\nRecord this action's result with ym action complete %s --result <what changed>, or acknowledge it with ym action accept %s while working.\n\n", a.ID, a.Attempt, a.Kind, c.RefName(a.Recipient), a.Payload, a.ID, a.ID)
@@ -90,10 +94,30 @@ func (c *Core) dispatchNativeActions(b Board, o Org, s Live, first Activation, a
 	if m, ok := o.ManagerOf(s.Key()); ok {
 		payload.WriteString(quietWakeContext(b, m, actions))
 	}
+	if hasNotice {
+		hasNotice, err = c.Store.Claim(notice.Seq, MsgUncertain)
+		if err != nil {
+			return err
+		}
+	}
+	if hasNotice {
+		payload.WriteString("\n" + notice.Text + "\n")
+	}
 	if c.BackgroundSend != nil {
 		err = c.BackgroundSend(s, payload.String())
 	} else {
 		err = c.message(s.Session, payload.String(), false)
+	}
+	if hasNotice {
+		var noticeErr error
+		if err == nil {
+			noticeErr = c.Store.FinishTyping(notice.Seq, MsgInbox)
+		} else if !errors.Is(err, ErrSubmissionUncertain) {
+			noticeErr = c.Store.Unclaim(notice.Seq)
+		}
+		if noticeErr != nil {
+			return noticeErr
+		}
 	}
 	state, why := "sent", ""
 	delivered := any(nil)

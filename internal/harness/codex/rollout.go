@@ -15,7 +15,7 @@ import (
 	"github.com/project-kikkuli/yamnaya/internal/health"
 )
 
-const scanFormat = 9
+const scanFormat = 10
 
 // scan accumulates what a rollout says about its thread, reading only bytes appended since the last read.
 // It is saved whole in the scan cache, so a later ym run resumes from Offset.
@@ -56,6 +56,8 @@ type rolloutLine struct {
 }
 
 type payload struct {
+	Channel   string          `json:"channel"`
+	Recipient string          `json:"recipient"`
 	ID        string          `json:"id"`
 	ErrorInfo string          `json:"codex_error_info"`
 	Type      string          `json:"type"`
@@ -128,6 +130,7 @@ func (t *scan) add(l rolloutLine, cwd string) {
 		t.SessionID = p.ID
 	case "compacted":
 		t.Facts.Result, t.Facts.ResultAt = t.Before, t.BeforeAt
+		t.Facts.PublicReply, t.Facts.PublicReplyAt = t.Before, t.BeforeAt
 		t.Drift.Compacted(l.Timestamp)
 	case "event_msg":
 		switch p.Type {
@@ -166,7 +169,8 @@ func (t *scan) add(l rolloutLine, cwd string) {
 			case "user":
 				t.prompt(p.text("input_text"))
 			case "assistant":
-				if s := p.text("output_text"); s != "" {
+				if s := p.text("output_text"); s != "" && (p.Recipient == "" || p.Recipient == "all") && (p.Channel == "" || p.Channel == "commentary" || p.Channel == "final") {
+					t.Facts.PublicReply, t.Facts.PublicReplyAt = s, l.Timestamp
 					t.Before, t.BeforeAt = t.Facts.Result, t.Facts.ResultAt
 					t.Facts.Result, t.Facts.ResultAt = s, l.Timestamp
 					t.Facts.Asked = health.FollowUp(t.Facts.Asked, s)

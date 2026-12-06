@@ -40,7 +40,7 @@ ym item add --kind go --question "<one line naming what you will build>" \
   --rec "<the approach you will take>" --blocks <n>
 ```
 
-In chat say only its id, e.g. "filed G4", and stop. The go-ahead, from your manager or the owner, arrives as `re G4: PLEASE GO IMPLEMENT THIS`; that is the authorization, so start building. A dismissal means do not build.
+Do not acknowledge it in chat while ym is on. The go-ahead, from your manager or the owner, arrives as `re G4: PLEASE GO IMPLEMENT THIS`; that is the authorization, so start building. A dismissal means do not build.
 
 ## Open questions are items, never chat blocks
 
@@ -67,7 +67,7 @@ ym item add --kind decision|default|chore|go --question "<one line>" \
 
 Decision and default items always get `--rec`, options with their effects, and `--assumption`; go items take `--question`, `--rec` and `--blocks` only. Cite what the call rests on with one `--evidence` per pull request, CI run, commit or file, and say what you already tried with `--tried`.
 
-ym attaches the rest itself: the goal and manager the ask comes from, the pull requests of that work with their CI state, its agents' latest activity, and the goal's news the owner has not read in its feed. A decision or default that would reach the owner without `--rec`, or a decision without two `--option`s that each state an effect, is refused with the reason; refile it ready to decide, or make the call yourself if it is within your authority. The command prints an id; in chat say only that id, e.g. "filed D4". Subagents and teammates file through their lead, or directly; either way the item lands on the lead's session.
+ym attaches the rest itself: the goal and manager the ask comes from, the pull requests of that work with their CI state, its agents' latest activity, and the goal's news the owner has not read in its feed. A decision or default that would reach the owner without `--rec`, or a decision without two `--option`s that each state an effect, is refused with the reason; refile it ready to decide, or make the call yourself if it is within your authority. The command prints an id; do not acknowledge it in chat while ym is on. Subagents and teammates file through their lead, or directly; either way the item lands on the lead's session.
 
 An ask that climbed to the owner past a manager or chief that was stuck or retired arrives with its evidence but marked unprepared when it lacks those, and that manager or chief is told, by message or in its relaunch prompt, to prepare it: `ym item prepare '<#key>' --rec "..." --option "<label>=<effect>" --option "<label>=<effect>" --evidence <link> --tried "..."`. `--option` replaces the ask's options; `--evidence` adds to them.
 

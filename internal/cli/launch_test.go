@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/harness/claude"
 	"github.com/project-kikkuli/yamnaya/internal/harness/codex"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
@@ -93,10 +94,10 @@ func TestAgentCommandsBypassPermissionsAndPreserveContext(t *testing.T) {
 					last = argv[at+1]
 				}
 			}
-			if last != c.rec.Prompt && last != c.rec.Prompt+slotNote && last != c.rec.Session {
+			if last != c.rec.Prompt && last != c.rec.Prompt+slotNote+"\n\n"+core.UnreadChatNotice && last != c.rec.Prompt+"\n\n"+core.UnreadChatNotice && last != c.rec.Session {
 				t.Fatalf("argv %q must end with the prompt or session", argv)
 			}
-			if strings.HasSuffix(c.name, "start") && !strings.HasSuffix(last, slotNote) {
+			if strings.HasSuffix(c.name, "start") && !strings.Contains(last, slotNote) {
 				t.Fatalf("argv %q starts an agent without telling it to run heavy commands through ym slot", argv)
 			}
 		})

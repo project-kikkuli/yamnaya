@@ -676,7 +676,7 @@ func (c *Core) TakeMessages(session string) ([]Message, error) {
 	mine := c.carries(session)
 	var out []Message
 	for _, m := range pending {
-		if !mine(m.Session) {
+		if !mine(m.Session) || (m.Source == "system" && m.Text == UnreadChatNotice && c.Off(session)) {
 			continue
 		}
 		ok, err := c.Store.Claim(m.Seq, MsgInbox)

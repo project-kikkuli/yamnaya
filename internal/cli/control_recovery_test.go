@@ -31,7 +31,10 @@ func TestNativeResumeKeepsExplicitInputAndExcludesSyntheticHandoff(t *testing.T)
 				if strings.Contains(strings.Join(args, " "), rec.Handoff) {
 					t.Fatalf("synthetic recovery became native input: %q", args)
 				}
-				if prompt != "" && !slices.Contains(args, prompt) {
+				if prompt == "" && strings.Contains(strings.Join(args, " "), core.UnreadChatNotice) {
+					t.Fatal("empty resume starts a reminder-only turn")
+				}
+				if prompt != "" && !slices.Contains(args, prompt+"\n\n"+core.UnreadChatNotice) {
 					t.Fatalf("explicit input lost: %q", args)
 				}
 			})

@@ -130,7 +130,7 @@ func resultText(raw json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
-const scanFormat = 9
+const scanFormat = 10
 
 // scan accumulates what a transcript says about itself, reading only bytes appended since the last read.
 // It is saved whole in the scan cache, so a later ym run resumes from Offset.
@@ -163,8 +163,10 @@ type scan struct {
 	IdleCompact time.Time
 	Invalid     bool
 	// Creating holds tool calls that run gh pr create, until their results arrive.
-	Creating map[string]bool
-	Facts    core.Facts
+	Creating     map[string]bool
+	Facts        core.Facts
+	SideResult   string
+	SideResultAt time.Time
 	// Next is the session the conversation continued in, until a later turn shows it resumed here.
 	Next string
 	// Mode is the session's latest permission mode, from its metadata records and the mode stamped on each prompt.
@@ -309,7 +311,13 @@ func (t *scan) assistant(r record) {
 	for _, b := range r.blocks() {
 		switch b.Type {
 		case "text":
-			if s := strings.TrimSpace(b.Text); s != "" {
+			if r.IsSidechain && strings.TrimSpace(b.Text) != "" {
+				t.SideResult, t.SideResultAt = strings.TrimSpace(b.Text), r.Timestamp
+			}
+			if s := strings.TrimSpace(b.Text); s != "" && !r.IsSidechain {
+				if !r.IsMeta && !r.IsSummary && !r.IsAPIError && (r.Message == nil || !strings.HasPrefix(r.Message.Model, "<")) {
+					t.Facts.PublicReply, t.Facts.PublicReplyAt = s, r.Timestamp
+				}
 				t.Facts.Result, t.Facts.ResultAt = s, r.Timestamp
 				t.Facts.Asked = health.FollowUp(t.Facts.Asked, s)
 			}
@@ -514,6 +522,9 @@ func (a *Adapter) crew(dir string, sessionBusy bool, now time.Time) []core.Membe
 		if _, err := a.stat(base + ".jsonl"); err == nil {
 			sc := a.scan(base + ".jsonl")
 			m.Last, m.Brief, m.Facts = sc.modified, sc.Brief, sc.Facts
+			if sc.SideResult != "" {
+				m.Result, m.ResultAt = sc.SideResult, sc.SideResultAt
+			}
 			m.Task = firstLine(sc.Brief)
 			pending = sc.pending(now.Sub(m.Last))
 		}
