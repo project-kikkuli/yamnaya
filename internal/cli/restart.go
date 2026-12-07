@@ -19,20 +19,21 @@ func AdoptChildren() {
 		return
 	}
 	os.Unsetenv(restartedEnv)
-	for {
-		var ws syscall.WaitStatus
-		if pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil); pid <= 0 || err != nil {
-			break
+	out, _ := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
 		}
-	}
-	out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
-	for _, f := range strings.Fields(string(out)) {
-		if pid, err := strconv.Atoi(f); err == nil {
-			go func() {
-				var ws syscall.WaitStatus
-				syscall.Wait4(pid, &ws, 0, nil)
-			}()
+		pid, pidErr := strconv.Atoi(fields[0])
+		parent, parentErr := strconv.Atoi(fields[1])
+		if pidErr != nil || parentErr != nil || parent != os.Getpid() {
+			continue
 		}
+		go func() {
+			var ws syscall.WaitStatus
+			syscall.Wait4(pid, &ws, 0, nil)
+		}()
 	}
 }
 
