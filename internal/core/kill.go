@@ -210,7 +210,19 @@ func (c *Core) killGoal(b Board, ref string, expected []string) (string, error) 
 	if host, rest, ok := c.remoteHost(ref); ok {
 		return c.RunOrRelay(host, "kill", "--yes", rest)
 	}
-	m, targets, err := c.KillTargets(b, ref)
+	m, err := c.OrgManager(ref)
+	if err != nil {
+		return "", err
+	}
+	unlock, err := c.requireManagerLaunchLock(m.ID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if b, err = c.Board(); err != nil {
+		return "", err
+	}
+	m, targets, err := c.KillTargets(b, m.ID)
 	if err != nil {
 		return "", err
 	}
@@ -418,6 +430,15 @@ func (c *Core) ReopenGoal(ref string) (Manager, error) {
 	if err != nil {
 		return m, err
 	}
+	unlock, err := c.requireManagerLaunchLock(m.ID)
+	if err != nil {
+		return m, err
+	}
+	defer unlock()
+	if o, err = c.LoadOrg(); err != nil {
+		return m, err
+	}
+	m = o.Managers[m.ID]
 	if g, ok := o.Goals[m.GoalID]; ok {
 		if !g.Reopenable() {
 			return m, fmt.Errorf("%s is %s, not killed or closed", g.Shown(), g.State)

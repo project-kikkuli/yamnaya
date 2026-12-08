@@ -602,3 +602,70 @@ func TestManagerOperationKeepsOwnershipPastClaimExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestManagerLifecycleWaitsForItsLaunchOperation(t *testing.T) {
+	for _, operation := range []string{"close goal", "kill goal", "retire chief"} {
+		t.Run(operation, func(t *testing.T) {
+			w := newOrgWorld(t)
+			var m Manager
+			if operation == "retire chief" {
+				m = w.chief(t, "ops")
+			} else {
+				_, m = w.goal(t, "work", "/repo/app")
+			}
+			w.stop(m.Session)
+			w.clock = w.clock.Add(StartGrace)
+			w.core.LaunchAdmission = deferAll("pressure")
+			w.supervise(t)
+			w.core.LaunchAdmission = nil
+			end := func() error {
+				if operation == "close goal" {
+					_, err := w.core.CloseGoal(w.board(t), CloseOrder{Ref: m.ID, Author: Owner, As: CloseAbandoned, Why: "work ended"})
+					return err
+				}
+				_, err := w.core.KillGoal(w.board(t), m.ID)
+				return err
+			}
+			w.launches.during = func() {
+				if err := end(); err == nil {
+					t.Fatal("lifecycle mutation overlapped launch completion")
+				}
+			}
+			if err := w.core.DrainLaunches(w.board(t)); err != nil {
+				t.Fatal(err)
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := w.core.Store.Manager(m.ID)
+			if err != nil || operation == "retire chief" && !stored.Retired {
+				t.Fatalf("manager %+v: %v", stored, err)
+			}
+			if _, alive := w.board(t).Session(stored.Session); alive {
+				t.Fatal("ended manager still runs")
+			}
+		})
+	}
+}
+
+func TestAliasReconciliationDoesNotOverwriteAnActiveLaunch(t *testing.T) {
+	w := newOrgWorld(t)
+	_, m := w.goal(t, "work", "/repo/app")
+	w.stop(m.Session)
+	w.clock = w.clock.Add(StartGrace)
+	w.core.LaunchAdmission = deferAll("pressure")
+	w.supervise(t)
+	w.core.LaunchAdmission = nil
+	w.launches.during = func() {
+		w.claude.next = map[string]string{m.Session: "alias"}
+		w.spawn("alias", "")
+		w.supervise(t)
+		stored, err := w.core.Store.Manager(m.ID)
+		if err != nil || stored.Session != m.Session {
+			t.Fatalf("alias overwrote active launch: %+v, %v", stored, err)
+		}
+	}
+	if err := w.core.DrainLaunches(w.board(t)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -582,6 +582,15 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 }
 
 func (c *Core) startLocked(b Board, o Org, m Manager, resume bool) Manager {
+	var err error
+	if o, err = c.LoadOrg(); err != nil {
+		m.LastError = err.Error()
+		return m
+	}
+	if g, hasGoal := o.Goals[m.GoalID]; m.Retired || hasGoal && g.Ended() {
+		m.LastError = "manager no longer runs"
+		return m
+	}
 	var turn int
 	if _, remote := c.RepoHost(m.Repo); !remote {
 		if m, turn = c.takeManagerTurn(m); turn == 0 {

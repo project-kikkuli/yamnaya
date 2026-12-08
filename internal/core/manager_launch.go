@@ -18,6 +18,14 @@ func (c *Core) lockManagerLaunch(id string) (func(), error) {
 	return unlock, err
 }
 
+func (c *Core) requireManagerLaunchLock(id string) (func(), error) {
+	unlock, err := c.lockManagerLaunch(id)
+	if err == nil && unlock == nil {
+		err = fmt.Errorf("manager %s is starting; lifecycle change has not run", id)
+	}
+	return unlock, err
+}
+
 func managerLaunchID(managerID string) string { return "manager-" + managerID }
 
 func managerLaunchBody(m Manager) string {

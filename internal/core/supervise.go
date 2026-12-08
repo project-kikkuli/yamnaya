@@ -55,14 +55,12 @@ func (c *Core) Supervise(b Board) error {
 	}
 	var errs []error
 	for _, m := range o.Ordered() {
-		if s, ok := b.Session(c.Resolve(m.Session)); ok && s.Key() != m.Session {
-			m.Session = s.Key()
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
-			o.Managers[m.ID] = m
-			o.Sessions[m.Session] = m.ID
+		if err := c.reconcileManager(b, m.ID); err != nil {
+			return err
 		}
+	}
+	if o, err = c.LoadOrg(); err != nil {
+		return err
 	}
 	act := c.activity(b, o)
 	off, err := c.Store.offTargets()
@@ -117,6 +115,23 @@ func (c *Core) Supervise(b Board) error {
 	return errors.Join(errs...)
 }
 
+func (c *Core) reconcileManager(b Board, id string) error {
+	unlock, err := c.lockManagerLaunch(id)
+	if err != nil || unlock == nil {
+		return err
+	}
+	defer unlock()
+	m, err := c.Store.Manager(id)
+	if err != nil {
+		return err
+	}
+	if session, ok := b.Session(c.Resolve(m.Session)); ok && session.Key() != m.Session {
+		m.Session = session.Key()
+		return c.Store.SaveManager(m)
+	}
+	return nil
+}
+
 func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoal bool) error {
 	unlock, err := c.lockManagerLaunch(m.ID)
 	if err != nil || unlock == nil {
@@ -125,6 +140,13 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 	defer unlock()
 	if m, err = c.Store.Manager(m.ID); err != nil {
 		return err
+	}
+	if o, err = c.LoadOrg(); err != nil {
+		return err
+	}
+	g, hasGoal = o.Goals[m.GoalID]
+	if m.Retired || hasGoal && g.Ended() {
+		return nil
 	}
 	now := c.now()
 	alive := b.Alive(m)

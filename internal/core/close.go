@@ -145,6 +145,20 @@ func (c *Core) closeDisposition(g Goal, order CloseOrder) (string, error) {
 
 // applyClose records order on g, unless a close already did and this one only finishes its teardown, then ends g's sessions.
 func (c *Core) applyClose(b Board, m Manager, g Goal, order CloseOrder) (Closed, error) {
+	unlock, err := c.requireManagerLaunchLock(m.ID)
+	if err != nil {
+		return Closed{}, err
+	}
+	defer unlock()
+	if m, err = c.Store.Manager(m.ID); err != nil {
+		return Closed{}, err
+	}
+	if g, err = c.Store.Goal(m.GoalID); err != nil {
+		return Closed{}, err
+	}
+	if b, err = c.Board(); err != nil {
+		return Closed{}, err
+	}
 	if err := c.closable(g); err != nil {
 		return Closed{}, err
 	}

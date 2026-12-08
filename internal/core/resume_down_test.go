@@ -44,6 +44,9 @@ func TestARelaunchThatFindsItsManagerRunningOrDownKeepsItsMessagesAndTellsTheOwn
 			w.core.Notify = func(string, string) error { notified++; return nil }
 			for _, f := range c.failures {
 				m.Failures = f
+				if err := w.core.Store.SaveManager(m); err != nil {
+					t.Fatal(err)
+				}
 				m = w.core.relaunch(Board{}, o, m)
 			}
 			pending, err := w.core.Store.PendingMessages()
