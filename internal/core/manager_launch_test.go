@@ -562,3 +562,43 @@ func TestExpiredManagerClaimCannotSettleANewerAttempt(t *testing.T) {
 		})
 	}
 }
+
+func TestManagerOperationKeepsOwnershipPastClaimExpiry(t *testing.T) {
+	for _, result := range []string{"success", "failure", "capacity refusal"} {
+		t.Run(result, func(t *testing.T) {
+			w := newOrgWorld(t)
+			w.core.LaunchAdmission = deferAll("memory pressure")
+			_, m := w.goal(t, "work", "/repo/app")
+			w.core.LaunchAdmission = nil
+			before := len(w.launches.starts)
+			w.launches.during = func() {
+				w.clock = w.clock.Add(StartGrace + time.Second)
+				w.supervise(t)
+				if _, err := w.core.ReplaceManager(w.board(t), m.ID); err == nil {
+					t.Fatal("live operation lost ownership at lease expiry")
+				}
+				var state string
+				if err := w.core.Store.db.QueryRow(`SELECT state FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state); err != nil || state != "admitting" {
+					t.Fatalf("live operation claim changed to %q: %v", state, err)
+				}
+				switch result {
+				case "failure":
+					w.launches.fail = fmt.Errorf("native launch failed")
+				case "capacity refusal":
+					w.launches.fail = &LaunchDeferred{Reason: "pressure returned"}
+				}
+			}
+			if err := w.core.DrainLaunches(w.board(t)); err != nil {
+				t.Fatal(err)
+			}
+			if len(w.launches.starts) != before+1 {
+				t.Fatal("expired live operation started another manager")
+			}
+			var state string
+			want := map[string]string{"success": "started", "failure": "failed", "capacity refusal": "pending"}[result]
+			if err := w.core.Store.db.QueryRow(`SELECT state FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state); err != nil || state != want {
+				t.Fatalf("late result state %q, want %q: %v", state, want, err)
+			}
+		})
+	}
+}

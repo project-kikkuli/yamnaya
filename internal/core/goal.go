@@ -497,6 +497,18 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 	if err != nil {
 		return m, err
 	}
+	unlock, err := c.lockManagerLaunch(m.ID)
+	if err != nil {
+		return m, err
+	}
+	if unlock == nil {
+		m.LastError = "ym is starting " + m.Shown() + " already"
+		return m, errors.New(m.LastError)
+	}
+	defer unlock()
+	if m, err = c.Store.Manager(m.ID); err != nil {
+		return m, err
+	}
 	s, live := b.Session(m.Session)
 	if live {
 		if _, err := c.Stop(s); err != nil {
@@ -510,7 +522,7 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 			m = c.startClaimed(b, o, m, false, turn)
 		}
 	} else {
-		m = c.launch(b, o, m)
+		m = c.startLocked(b, o, m, false)
 	}
 	if m.LastError != "" {
 		return m, errors.New(m.LastError)
@@ -552,6 +564,24 @@ func (c *Core) relaunch(b Board, o Org, m Manager) Manager { return c.start(b, o
 
 // start launches m when nothing waits ahead of it and the machine has room; otherwise m waits in the launch queue for its turn.
 func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
+	unlock, err := c.lockManagerLaunch(m.ID)
+	if err != nil {
+		m.LastError = err.Error()
+		return m
+	}
+	if unlock == nil {
+		m.LastError = "ym is starting " + m.Shown() + " already"
+		return m
+	}
+	defer unlock()
+	if m, err = c.Store.Manager(m.ID); err != nil {
+		m.LastError = err.Error()
+		return m
+	}
+	return c.startLocked(b, o, m, resume)
+}
+
+func (c *Core) startLocked(b Board, o Org, m Manager, resume bool) Manager {
 	var turn int
 	if _, remote := c.RepoHost(m.Repo); !remote {
 		if m, turn = c.takeManagerTurn(m); turn == 0 {

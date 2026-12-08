@@ -118,6 +118,14 @@ func (c *Core) Supervise(b Board) error {
 }
 
 func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoal bool) error {
+	unlock, err := c.lockManagerLaunch(m.ID)
+	if err != nil || unlock == nil {
+		return err
+	}
+	defer unlock()
+	if m, err = c.Store.Manager(m.ID); err != nil {
+		return err
+	}
 	now := c.now()
 	alive := b.Alive(m)
 	starting := !m.LaunchedAt.IsZero() && now.Sub(m.LaunchedAt) < StartGrace && m.LastError == ""

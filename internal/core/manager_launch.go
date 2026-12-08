@@ -6,8 +6,17 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
+
+func (c *Core) lockManagerLaunch(id string) (func(), error) {
+	unlock, err := c.lockLaunchRequestMode(managerLaunchID(id), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, nil
+	}
+	return unlock, err
+}
 
 func managerLaunchID(managerID string) string { return "manager-" + managerID }
 
@@ -254,6 +263,11 @@ func (c *Core) claimTurn(m Manager) (Manager, int) {
 
 // admitManager starts the manager a queue entry holds through the relaunch path, unless it no longer needs one.
 func (c *Core) admitManager(b Board, p PendingLaunch) error {
+	unlock, err := c.lockManagerLaunch(p.Manager)
+	if err != nil || unlock == nil {
+		return err
+	}
+	defer unlock()
 	o, err := c.LoadOrg()
 	if err != nil {
 		return err

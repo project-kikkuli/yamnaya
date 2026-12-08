@@ -95,6 +95,10 @@ func (c *Core) startPendingLaunch(id string) (Started, error) {
 }
 
 func (c *Core) lockLaunchRequest(id string) (func(), error) {
+	return c.lockLaunchRequestMode(id, syscall.LOCK_EX)
+}
+
+func (c *Core) lockLaunchRequestMode(id string, mode int) (func(), error) {
 	var databasePath string
 	if err := c.Store.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&databasePath); err != nil {
 		return nil, err
@@ -109,7 +113,7 @@ func (c *Core) lockLaunchRequest(id string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(lock.Fd()), mode); err != nil {
 		lock.Close()
 		return nil, err
 	}
