@@ -72,7 +72,7 @@ func (c *Core) Supervise(b Board) error {
 		if hasGoal && g.Ended() || managerOff(off, o, b.parents, m) || b.throttle.Holds(m.Session) {
 			continue
 		}
-		if err := c.supervise(b, o, act, m, g, hasGoal); err != nil {
+		if err := c.supervise(b, act, m); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.Shown(), err))
 		}
 	}
@@ -132,7 +132,7 @@ func (c *Core) reconcileManager(b Board, id string) error {
 	return nil
 }
 
-func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoal bool) error {
+func (c *Core) supervise(b Board, act activity, m Manager) error {
 	unlock, err := c.lockManagerLaunch(m.ID)
 	if err != nil || unlock == nil {
 		return err
@@ -141,10 +141,11 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 	if m, err = c.Store.Manager(m.ID); err != nil {
 		return err
 	}
-	if o, err = c.LoadOrg(); err != nil {
+	o, err := c.LoadOrg()
+	if err != nil {
 		return err
 	}
-	g, hasGoal = o.Goals[m.GoalID]
+	g, hasGoal := o.Goals[m.GoalID]
 	if m.Retired || hasGoal && g.Ended() {
 		return nil
 	}

@@ -529,7 +529,7 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 			m = c.startClaimed(b, o, m, false, turn)
 		}
 	} else {
-		m = c.startLocked(b, o, m, false)
+		m = c.startLocked(b, m, false)
 	}
 	if m.LastError != "" {
 		return m, errors.New(m.LastError)
@@ -585,12 +585,12 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 		m.LastError = err.Error()
 		return m
 	}
-	return c.startLocked(b, o, m, resume)
+	return c.startLocked(b, m, resume)
 }
 
-func (c *Core) startLocked(b Board, o Org, m Manager, resume bool) Manager {
-	var err error
-	if o, err = c.LoadOrg(); err != nil {
+func (c *Core) startLocked(b Board, m Manager, resume bool) Manager {
+	o, err := c.LoadOrg()
+	if err != nil {
 		m.LastError = err.Error()
 		return m
 	}

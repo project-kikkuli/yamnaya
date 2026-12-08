@@ -204,9 +204,9 @@ func (c *Core) KillTargets(b Board, ref string) (Manager, []Live, error) {
 
 // KillGoal kills the goal ref names, its manager, every agent working for it and its verifier, and shows it killed until it
 // leaves the goal tree as a done goal does; on a chief it retires the chief alone, its reports reporting one level up.
-func (c *Core) KillGoal(b Board, ref string) (string, error) { return c.killGoal(b, ref, nil) }
+func (c *Core) KillGoal(_ Board, ref string) (string, error) { return c.killGoal(ref, nil) }
 
-func (c *Core) killGoal(b Board, ref string, expected []string) (string, error) {
+func (c *Core) killGoal(ref string, expected []string) (string, error) {
 	if host, rest, ok := c.remoteHost(ref); ok {
 		return c.RunOrRelay(host, "kill", "--yes", rest)
 	}
@@ -219,8 +219,12 @@ func (c *Core) killGoal(b Board, ref string, expected []string) (string, error) 
 		return "", err
 	}
 	defer unlock()
-	if b, err = c.Board(); err != nil {
+	b, err := c.Board()
+	if err != nil {
 		return "", err
+	}
+	if expected != nil {
+		b = killSelectionLocalBoard(b)
 	}
 	m, targets, err := c.KillTargets(b, m.ID)
 	if err != nil {

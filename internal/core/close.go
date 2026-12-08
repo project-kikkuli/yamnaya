@@ -114,7 +114,7 @@ func (c *Core) CloseGoal(b Board, order CloseOrder) (Closed, error) {
 		v := relayVouch{Chief: rest, Author: c.fromHere(order.Author), AuthorName: cmp.Or(order.AuthorName, c.RefName(order.Author)), Target: RemoteKey(c.SelfName(), m.ID), Close: &close}
 		return Closed{Goal: g.Shown(), Pending: via}, c.Relay(host, RelayVouchClose, v)
 	}
-	return c.applyClose(b, m, g, order)
+	return c.applyClose(m, order)
 }
 
 // closable refuses a goal that ended some other way than a close and cannot take one: one dropped because it moved host.
@@ -144,19 +144,20 @@ func (c *Core) closeDisposition(g Goal, order CloseOrder) (string, error) {
 }
 
 // applyClose records order on g, unless a close already did and this one only finishes its teardown, then ends g's sessions.
-func (c *Core) applyClose(b Board, m Manager, g Goal, order CloseOrder) (Closed, error) {
+func (c *Core) applyClose(m Manager, order CloseOrder) (Closed, error) {
 	unlock, err := c.requireManagerLaunchLock(m.ID)
 	if err != nil {
 		return Closed{}, err
 	}
 	defer unlock()
-	if m, err = c.Store.Manager(m.ID); err != nil {
+	o, err := c.LoadOrg()
+	if err != nil {
 		return Closed{}, err
 	}
-	if g, err = c.Store.Goal(m.GoalID); err != nil {
-		return Closed{}, err
-	}
-	if b, err = c.Board(); err != nil {
+	m = o.Managers[m.ID]
+	g := o.Goals[m.GoalID]
+	b, err := c.Board()
+	if err != nil {
 		return Closed{}, err
 	}
 	if err := c.closable(g); err != nil {
@@ -282,7 +283,7 @@ func (c *Core) closeVouched(b Board, o Org, v relayVouch) error {
 	}
 	order := *v.Close
 	order.Author, order.AuthorName = c.hereFrom(v.Author), v.AuthorName
-	if _, err := c.applyClose(b, m, g, order); err != nil {
+	if _, err := c.applyClose(m, order); err != nil {
 		if errors.Is(err, ErrFinal) {
 			return c.tellManager(b, o, order.Author, fmt.Sprintf("ym: your close of %s did not land: %s", RemoteKey(c.SelfName(), g.Shown()), err))
 		}

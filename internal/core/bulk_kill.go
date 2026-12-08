@@ -210,7 +210,7 @@ func (c *Core) ExecuteKillSelection(b Board, p KillSelectionPlan) (string, error
 	covered := map[string]bool{}
 	var messages []string
 	for _, id := range current.Nodes {
-		message, err := c.killGoal(killSelectionLocalBoard(b), id, current.NodeTargets[id])
+		message, err := c.killGoal(id, current.NodeTargets[id])
 		if err != nil {
 			return strings.Join(messages, "; "), err
 		}
