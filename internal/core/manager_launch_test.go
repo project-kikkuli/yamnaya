@@ -465,3 +465,100 @@ func TestMovingAQueuedManagerPreservesItsManagerLaunch(t *testing.T) {
 		t.Fatalf("manager launch changed: %+v, remote starts %d, %v", queue, len(f.b.launches.starts), err)
 	}
 }
+
+func TestWaitingWorkDoesNotReleaseAnActiveManagerClaim(t *testing.T) {
+	for _, otherWork := range []bool{false, true} {
+		t.Run(map[bool]string{false: "empty queue", true: "worker waiting"}[otherWork], func(t *testing.T) {
+			w := newOrgWorld(t)
+			w.core.LaunchAdmission = deferAll("memory pressure")
+			_, m := w.goal(t, "work", "/repo/app")
+			stale := w.board(t)
+			w.core.LaunchAdmission = nil
+			before := len(w.launches.starts)
+			w.launches.during = func() {
+				if otherWork {
+					w.core.LaunchAdmission = deferAll("memory pressure")
+					if _, err := w.core.StartNew(NewLaunch{Repo: "/repo/app", Prompt: "worker", Source: "worker", Session: "worker"}); err != nil {
+						t.Fatal(err)
+					}
+					w.core.LaunchAdmission = nil
+				}
+				if _, err := w.core.ReplaceManager(stale, m.ID); err == nil {
+					t.Fatal("concurrent relaunch accepted an active claim")
+				}
+				var state string
+				if err := w.core.Store.db.QueryRow(`SELECT state FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state); err != nil || state != "admitting" {
+					t.Fatalf("active claim became %q: %v", state, err)
+				}
+			}
+			if err := w.core.DrainLaunches(stale); err != nil {
+				t.Fatal(err)
+			}
+			if len(w.launches.starts) != before+1 {
+				t.Fatal("manager started more than once")
+			}
+		})
+	}
+}
+
+func TestCapacityRefusalDuringManagerResumeKeepsItsQueuePosition(t *testing.T) {
+	w, r := resumeWorld(t)
+	_, m := w.goal(t, "work", "/repo/app")
+	w.stop(m.Session)
+	w.clock = w.clock.Add(StartGrace)
+	w.core.LaunchAdmission = deferAll("memory pressure")
+	w.supervise(t)
+	before := queuedManagers(t, w)[0]
+	w.clock = w.clock.Add(time.Second)
+	w.core.LaunchAdmission = nil
+	r.fail[m.Session] = &LaunchDeferred{Reason: "memory pressure changed"}
+	if err := w.core.DrainLaunches(w.board(t)); err != nil {
+		t.Fatal(err)
+	}
+	after := queuedManagers(t, w)
+	stored, err := w.core.Store.Manager(m.ID)
+	if err != nil || len(after) != 1 || !after[0].Created.Equal(before.Created) || stored.Failures != m.Failures || !stored.NextAttempt.IsZero() {
+		t.Fatalf("capacity refusal lost queue position or charged failure: queue %+v, manager %+v, %v", after, stored, err)
+	}
+}
+
+func TestExpiredManagerClaimCannotSettleANewerAttempt(t *testing.T) {
+	for _, result := range []string{"started", "failed", "deferred"} {
+		t.Run(result, func(t *testing.T) {
+			w := newOrgWorld(t)
+			w.core.LaunchAdmission = deferAll("memory pressure")
+			_, m := w.goal(t, "work", "/repo/app")
+			first, err := w.core.Store.claimManagerLaunch(m, w.clock, true)
+			if err != nil || first == 0 {
+				t.Fatalf("first claim %d: %v", first, err)
+			}
+			w.clock = w.clock.Add(StartGrace)
+			second, err := w.core.Store.claimManagerLaunch(m, w.clock, true)
+			if err != nil || second <= first {
+				t.Fatalf("second claim %d: %v", second, err)
+			}
+			switch result {
+			case "started":
+				err = w.core.Store.settleManagerLaunch(m.ID, "", first)
+			case "failed":
+				err = w.core.Store.settleManagerLaunch(m.ID, "old failure", first)
+			case "deferred":
+				err = w.core.Store.deferManagerLaunch(m, "old pressure", w.clock, first)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var state string
+			var attempt int
+			if err := w.core.Store.db.QueryRow(`SELECT state,attempt FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state, &attempt); err != nil || state != "admitting" || attempt != second {
+				t.Fatalf("new claim changed to %q attempt %d: %v", state, attempt, err)
+			}
+			if err := w.core.Store.settleManagerLaunch(m.ID, "", second); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.core.Store.db.QueryRow(`SELECT state FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state); err != nil || state != "started" {
+				t.Fatalf("current claim did not settle: %q, %v", state, err)
+			}
+		})
+	}
+}

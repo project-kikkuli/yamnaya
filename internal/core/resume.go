@@ -100,23 +100,28 @@ const workResumeText = "ym: this session stopped (its host restarted or its tmux
 
 // resumeManager continues m's own conversation when ym launched it and can; ok is false when there is nothing of it to resume, and
 // reached says the resumed session took waiting and events in: an agent found still running took nothing.
-func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalEvent, start string) (_ Manager, ok, reached bool) {
+func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalEvent, start string) (_ Manager, ok, reached bool, deferred *LaunchDeferred) {
 	r, can := c.Launches.(Resumer)
 	if !can || m.Session == "" {
-		return m, false, false
+		return m, false, false, nil
 	}
 	now, resumed, err := r.Resume(m.Session, c.resumeText(o, m, waiting, events), start)
 	if errors.Is(err, ErrNotFound) {
-		return m, false, false
+		return m, false, false, nil
 	}
 	who := managerWho(m)
 	if errors.Is(err, ErrRunning) {
 		m.Failures, m.NextAttempt, m.LastError = 0, timeZero, ""
 		c.Store.SaveManager(m)
-		return m, true, false
+		return m, true, false, nil
 	}
 	// Supervise counts the launch before it, so the first failure since the manager last stayed up sees one.
 	firstDown := m.Failures <= 1
+	if errors.As(err, &deferred) {
+		m.LastError, m.LaunchedAt = deferred.Error(), timeZero
+		c.Store.SaveManager(m)
+		return m, true, false, deferred
+	}
 	if err != nil {
 		var wait *QuotaWait
 		if errors.As(err, &wait) {
@@ -135,7 +140,7 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 				c.notify(fmt.Sprintf("ym: %s manager down", g.Shown()), shortName(g.Ask)+": "+text)
 			}
 		}
-		return m, true, false
+		return m, true, false, nil
 	}
 	c.note(resumeNote{who: who, session: m.Session, fresh: !resumed})
 	if fresh, err := c.Store.Manager(m.ID); err == nil {
@@ -143,7 +148,7 @@ func (c *Core) resumeManager(o Org, m Manager, waiting []Message, events []GoalE
 	}
 	m.Session, m.LastError = now, ""
 	c.Store.SaveManager(m)
-	return m, true, true
+	return m, true, true, nil
 }
 
 func managerWho(m Manager) string {

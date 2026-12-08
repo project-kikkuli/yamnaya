@@ -505,9 +505,9 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 	}
 	m.Failures, m.NextAttempt = 0, timeZero
 	if _, remote := c.RepoHost(m.Repo); live && !remote {
-		var turn bool
-		if m, turn = c.claimTurn(m); turn {
-			m = c.startClaimed(b, o, m, false)
+		var turn int
+		if m, turn = c.claimTurn(m); turn != 0 {
+			m = c.startClaimed(b, o, m, false, turn)
 		}
 	} else {
 		m = c.launch(b, o, m)
@@ -552,22 +552,22 @@ func (c *Core) relaunch(b Board, o Org, m Manager) Manager { return c.start(b, o
 
 // start launches m when nothing waits ahead of it and the machine has room; otherwise m waits in the launch queue for its turn.
 func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
+	var turn int
 	if _, remote := c.RepoHost(m.Repo); !remote {
-		var turn bool
-		if m, turn = c.takeManagerTurn(m); !turn {
+		if m, turn = c.takeManagerTurn(m); turn == 0 {
 			return m
 		}
 	}
-	return c.startClaimed(b, o, m, resume)
+	return c.startClaimed(b, o, m, resume, turn)
 }
 
-func (c *Core) startClaimed(b Board, o Org, m Manager, resume bool) Manager {
+func (c *Core) startClaimed(b Board, o Org, m Manager, resume bool, attempt int) Manager {
 	m, deferred := c.startSession(b, o, m, resume)
 	var err error
 	if deferred != nil {
-		err = c.Store.deferManagerLaunch(m, deferred.Reason, c.now())
+		err = c.Store.deferManagerLaunch(m, deferred.Reason, c.now(), attempt)
 	} else {
-		err = c.Store.settleManagerLaunch(m.ID, m.LastError)
+		err = c.Store.settleManagerLaunch(m.ID, m.LastError, attempt)
 	}
 	if err != nil {
 		m.LastError = err.Error()
@@ -608,14 +608,14 @@ func (c *Core) startSession(b Board, o Org, m Manager, resume bool) (Manager, *L
 		prompt += "\n\nWhile you were down, " + c.missedText(o, m, events)
 	}
 	if resume {
-		if resumed, ok, reached := c.resumeManager(o, m, waiting, events, prompt); ok {
+		if resumed, ok, reached, deferred := c.resumeManager(o, m, waiting, events, prompt); ok {
 			if reached {
 				for _, msg := range waiting {
 					c.Store.Claim(msg.Seq, MsgInbox)
 				}
 				heard(c.now())
 			}
-			return resumed, nil
+			return resumed, deferred
 		}
 	}
 	st, err := c.Launches.Start(NewLaunch{Request: activationID(m.ID, "manager-start", m.Session), Prompt: prompt, Harness: m.Harness, Profile: m.Profile, ConfigRoot: m.ConfigRoot, Repo: m.Repo, Directory: m.Directory, Slug: m.Shown(),

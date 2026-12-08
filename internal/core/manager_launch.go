@@ -25,56 +25,61 @@ ON CONFLICT(id) DO UPDATE SET body=excluded.body, state='pending', created=exclu
 }
 
 // deferManagerLaunch puts m back in line with why it waits, keeping its place when it already had one.
-func (s *Store) deferManagerLaunch(m Manager, reason string, at time.Time) error {
-	res, err := s.db.Exec(`INSERT INTO ym_pending_launches(id,body,state,reason,created,manager,checked) VALUES(?,?,'pending',?,?,?,?)
-ON CONFLICT(id) DO UPDATE SET body=excluded.body, result='', reason=excluded.reason, checked=excluded.checked,
- created=CASE WHEN state IN ('pending','admitting') THEN created ELSE excluded.created END, state='pending'`,
-		managerLaunchID(m.ID), managerLaunchBody(m), reason, stamp(at), m.ID, stamp(at))
+func (s *Store) deferManagerLaunch(m Manager, reason string, at time.Time, attempt int) error {
+	res, err := s.db.Exec(`UPDATE ym_pending_launches SET body=?,result='',reason=?,checked=?,state='pending'
+ WHERE id=? AND state='admitting' AND attempt=?`, managerLaunchBody(m), reason, stamp(at), managerLaunchID(m.ID), attempt)
 	return s.invalidateOn(res, err)
 }
 
 // claimManagerLaunch takes m's turn to start: only one caller holds it until the start settles or StartGrace passes.
 // queued claims only a launch that still waits in the queue.
-func (s *Store) claimManagerLaunch(m Manager, at time.Time, queued bool) (bool, error) {
+func (s *Store) claimManagerLaunch(m Manager, at time.Time, queued bool) (int, error) {
 	defer s.invalidate()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	defer tx.Rollback()
 	var state, checked string
-	err = tx.QueryRow(`SELECT state,checked FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state, &checked)
+	var attempt int
+	err = tx.QueryRow(`SELECT state,checked,attempt FROM ym_pending_launches WHERE id=?`, managerLaunchID(m.ID)).Scan(&state, &checked, &attempt)
 	switch {
 	case queued && errors.Is(err, sql.ErrNoRows):
-		return false, nil
+		return 0, nil
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.Exec(`INSERT INTO ym_pending_launches(id,body,state,created,manager,checked) VALUES(?,?,'admitting',?,?,?)`, managerLaunchID(m.ID), managerLaunchBody(m), stamp(at), m.ID, stamp(at))
+		_, err = tx.Exec(`INSERT INTO ym_pending_launches(id,body,state,created,manager,checked,attempt) VALUES(?,?,'admitting',?,?,?,1)`, managerLaunchID(m.ID), managerLaunchBody(m), stamp(at), m.ID, stamp(at))
 	case err != nil:
 	case state == "blocked":
-		return false, nil
+		return 0, nil
 	case state == "admitting":
 		if claimed, _ := time.Parse(time.RFC3339Nano, checked); at.Sub(claimed) < StartGrace {
-			return false, nil
+			return 0, nil
 		}
 	case queued && state != "pending":
-		return false, nil
+		return 0, nil
 	}
 	if err == nil && state != "" {
-		_, err = tx.Exec(`UPDATE ym_pending_launches SET state='admitting',checked=?,result='',created=CASE WHEN state='pending' THEN created ELSE ? END WHERE id=?`, stamp(at), stamp(at), managerLaunchID(m.ID))
+		_, err = tx.Exec(`UPDATE ym_pending_launches SET state='admitting',attempt=attempt+1,checked=?,result='',created=CASE WHEN state='pending' THEN created ELSE ? END WHERE id=?`, stamp(at), stamp(at), managerLaunchID(m.ID))
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return true, tx.Commit()
+	return attempt + 1, tx.Commit()
 }
 
 // settleManagerLaunch takes m's launch out of the queue: started, or failed with why.
-func (s *Store) settleManagerLaunch(managerID, failure string) error {
+func (s *Store) settleManagerLaunch(managerID, failure string, attempt ...int) error {
 	state, result := "started", "started"
 	if failure != "" {
 		state, result = "failed", failure
 	}
-	res, err := s.db.Exec(`UPDATE ym_pending_launches SET state=?,result=?,reason='' WHERE id=? AND state IN ('pending','admitting')`, state, result, managerLaunchID(managerID))
+	query := `UPDATE ym_pending_launches SET state=?,result=?,reason='' WHERE id=? AND state IN ('pending','admitting')`
+	args := []any{state, result, managerLaunchID(managerID)}
+	if len(attempt) != 0 {
+		query += ` AND state='admitting' AND attempt=?`
+		args = append(args, attempt[0])
+	}
+	res, err := s.db.Exec(query, args...)
 	return s.invalidateOn(res, err)
 }
 
@@ -206,41 +211,45 @@ func (c *Core) ManagerLaunchPlace(id string) (place, queued int, err error) {
 }
 
 // takeManagerTurn claims m's start when nothing waits ahead of it; otherwise it queues m with how many wait ahead.
-func (c *Core) takeManagerTurn(m Manager) (Manager, bool) {
-	fail := func(err error) (Manager, bool) {
+func (c *Core) takeManagerTurn(m Manager) (Manager, int) {
+	fail := func(err error) (Manager, int) {
 		m.LastError = err.Error()
 		c.Store.SaveManager(m)
-		return m, false
+		return m, 0
 	}
 	ahead, err := c.launchesAhead(managerLaunchID(m.ID))
 	if err != nil {
 		return fail(err)
 	}
+	m, attempt := c.claimTurn(m)
+	if attempt == 0 {
+		return m, 0
+	}
 	if ahead > 0 {
 		reason := fmt.Sprintf("behind %d launches", ahead)
 		m.LastError, m.LaunchedAt = "queued "+reason, timeZero
 		c.Store.SaveManager(m)
-		if err := c.Store.deferManagerLaunch(m, reason, c.now()); err != nil {
+		if err := c.Store.deferManagerLaunch(m, reason, c.now(), attempt); err != nil {
 			return fail(err)
 		}
-		return m, false
+		return m, 0
 	}
-	return c.claimTurn(m)
+	return m, attempt
 }
 
 // claimTurn claims m's start outside its place in line, as replacing a running session takes no added capacity.
-func (c *Core) claimTurn(m Manager) (Manager, bool) {
+func (c *Core) claimTurn(m Manager) (Manager, int) {
 	claimed, err := c.Store.claimManagerLaunch(m, c.now(), false)
 	if err != nil {
 		m.LastError = err.Error()
 		c.Store.SaveManager(m)
-		return m, false
+		return m, 0
 	}
-	if !claimed {
+	if claimed == 0 {
 		m.LastError = "ym is starting " + m.Shown() + " already"
-		return m, false
+		return m, 0
 	}
-	return m, true
+	return m, claimed
 }
 
 // admitManager starts the manager a queue entry holds through the relaunch path, unless it no longer needs one.
@@ -264,13 +273,13 @@ func (c *Core) admitManager(b Board, p PendingLaunch) error {
 		return c.Store.settleManagerLaunch(m.ID, "")
 	}
 	claimed, err := c.Store.claimManagerLaunch(m, c.now(), true)
-	if err != nil || !claimed {
+	if err != nil || claimed == 0 {
 		return err
 	}
 	previousFailures, previousAttempt := m.Failures, m.NextAttempt
 	m.Failures++
 	m.NextAttempt = c.now().Add(backoff(m.Failures))
-	m = c.startClaimed(b, o, m, true)
+	m = c.startClaimed(b, o, m, true, claimed)
 	if strings.HasPrefix(m.LastError, deferredPrefix) {
 		m.Failures, m.NextAttempt = previousFailures, previousAttempt
 		return c.Store.SaveManager(m)
