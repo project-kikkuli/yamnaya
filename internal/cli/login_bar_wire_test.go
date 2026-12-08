@@ -275,6 +275,24 @@ func (w *wireWorld) settle(t *testing.T, want int) {
 			rec, _ := w.l.records.Find(w.rec.Key)
 			pane, state := w.l.state(rec)
 			screen, screenErr := w.l.srv.Screen(core.Handle{ID: pane.ID})
+			ps, psErr := proc.List()
+			t.Logf("process read: %v", psErr)
+			for _, selected := range []profile.Profile{w.def, w.work, w.other} {
+				files, _ := filepath.Glob(filepath.Join(selected.Root, "sessions", "*.json"))
+				for _, file := range files {
+					raw, readErr := os.ReadFile(file)
+					t.Logf("native file %s: %s (%v)", file, raw, readErr)
+					var native struct {
+						PID int `json:"pid"`
+					}
+					_ = json.Unmarshal(raw, &native)
+					for _, p := range ps {
+						if p.PID == native.PID || p.PPID == native.PID {
+							t.Logf("native process %+v root=%q", p, proc.ConfigRoot(p.PID, "CLAUDE_CONFIG_DIR"))
+						}
+					}
+				}
+			}
 			t.Fatalf("no landing %d: starts %q, sessions %+v, pane state %s, screen error %v, screen:\n%s", want, w.starts(t), b.Sessions, state, screenErr, screen)
 		}
 		time.Sleep(50 * time.Millisecond)
