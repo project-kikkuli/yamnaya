@@ -509,6 +509,13 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 	if m, err = c.Store.Manager(m.ID); err != nil {
 		return m, err
 	}
+	if o, err = c.LoadOrg(); err != nil {
+		return m, err
+	}
+	if err = managerLaunchEligibility(o, m); err != nil {
+		m.LastError = err.Error()
+		return m, err
+	}
 	s, live := b.Session(m.Session)
 	if live {
 		if _, err := c.Stop(s); err != nil {
@@ -587,8 +594,8 @@ func (c *Core) startLocked(b Board, o Org, m Manager, resume bool) Manager {
 		m.LastError = err.Error()
 		return m
 	}
-	if g, hasGoal := o.Goals[m.GoalID]; m.Retired || hasGoal && g.Ended() {
-		m.LastError = "manager no longer runs"
+	if err := managerLaunchEligibility(o, m); err != nil {
+		m.LastError = err.Error()
 		return m
 	}
 	var turn int

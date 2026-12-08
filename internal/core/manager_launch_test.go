@@ -669,3 +669,40 @@ func TestAliasReconciliationDoesNotOverwriteAnActiveLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStaleLiveBoardCannotRelaunchAnEndedManager(t *testing.T) {
+	for _, operation := range []string{"close goal", "kill goal", "retire chief"} {
+		t.Run(operation, func(t *testing.T) {
+			w := newOrgWorld(t)
+			var m Manager
+			if operation == "retire chief" {
+				m = w.chief(t, "ops")
+			} else {
+				_, m = w.goal(t, "work", "/repo/app")
+			}
+			stale := w.board(t)
+			if operation == "close goal" {
+				if _, err := w.core.CloseGoal(stale, CloseOrder{Ref: m.ID, Author: Owner, As: CloseAbandoned, Why: "work ended"}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := w.core.KillGoal(stale, m.ID); err != nil {
+				t.Fatal(err)
+			}
+			storedBefore, err := w.core.Store.Manager(m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(w.launches.starts)
+			if _, err := w.core.ReplaceManager(stale, m.ID); err == nil {
+				t.Fatal("ended manager relaunched from stale live board")
+			}
+			storedAfter, err := w.core.Store.Manager(m.ID)
+			if err != nil || storedAfter != storedBefore {
+				t.Fatalf("ended manager changed: before %+v, after %+v: %v", storedBefore, storedAfter, err)
+			}
+			if len(w.launches.starts) != before {
+				t.Fatal("ended manager started a new session")
+			}
+		})
+	}
+}

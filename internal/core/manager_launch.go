@@ -26,6 +26,13 @@ func (c *Core) requireManagerLaunchLock(id string) (func(), error) {
 	return unlock, err
 }
 
+func managerLaunchEligibility(o Org, m Manager) error {
+	if g, hasGoal := o.Goals[m.GoalID]; m.Retired || hasGoal && g.Ended() {
+		return fmt.Errorf("manager %s no longer runs", m.Shown())
+	}
+	return nil
+}
+
 func managerLaunchID(managerID string) string { return "manager-" + managerID }
 
 func managerLaunchBody(m Manager) string {
