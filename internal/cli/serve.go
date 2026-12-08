@@ -308,9 +308,6 @@ func serveCycle(c *core.Core, seen ...func(core.Board)) error {
 		return err
 	}
 	var failures []error
-	if err := c.DrainLaunches(); err != nil {
-		failures = append(failures, err)
-	}
 	if _, err = c.RefreshPRs(b); err != nil {
 		failures = append(failures, err)
 	}

@@ -155,7 +155,7 @@ func TestLaunchRetryRetainsNoticeAndCapacityDeferralDoesNotReopenIt(t *testing.T
 					t.Fatal(err)
 				}
 				for range 3 {
-					if err := w.core.DrainLaunches(); err != nil {
+					if err := w.core.DrainLaunches(w.board(t)); err != nil {
 						t.Fatal(err)
 					}
 					if err := w.core.launchAttention(launch.ID, launch.Launch, "same attempt remains blocked"); err != nil {
@@ -175,7 +175,7 @@ func TestLaunchRetryRetainsNoticeAndCapacityDeferralDoesNotReopenIt(t *testing.T
 						t.Fatal(err)
 					}
 					for range 3 {
-						if err := w.core.DrainLaunches(); err != nil {
+						if err := w.core.DrainLaunches(w.board(t)); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -184,7 +184,7 @@ func TestLaunchRetryRetainsNoticeAndCapacityDeferralDoesNotReopenIt(t *testing.T
 						t.Fatalf("capacity deferral reopened notice: %+v, %v", items, err)
 					}
 					w.core.LaunchAdmission = nil
-					if err := w.core.DrainLaunches(); err == nil {
+					if err := w.core.DrainLaunches(w.board(t)); err == nil {
 						t.Fatal("retried startup failure hidden")
 					}
 				} else if _, err := w.core.RetryLaunch(launch.ID); err == nil {
@@ -233,7 +233,7 @@ func TestLauncherCapacityRecheckDoesNotConsumeRecoveryAttempt(t *testing.T) {
 		t.Fatalf("launcher deferral reopened notice: %+v, %v", it, err)
 	}
 	w.launches.fail = errors.New("native startup still refused")
-	if err := w.core.DrainLaunches(); err == nil {
+	if err := w.core.DrainLaunches(w.board(t)); err == nil {
 		t.Fatal("native startup failure hidden")
 	}
 	pending, err = w.core.Store.PendingLaunches()

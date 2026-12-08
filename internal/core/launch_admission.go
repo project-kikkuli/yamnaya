@@ -8,23 +8,27 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const launchAdmissionSchema = `
 CREATE TABLE IF NOT EXISTS ym_pending_launches (
  id TEXT PRIMARY KEY, body TEXT NOT NULL, state TEXT NOT NULL,
  reason TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '', created TEXT NOT NULL,
- attention INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, attention_attempt INTEGER NOT NULL DEFAULT 0
+ attention INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, attention_attempt INTEGER NOT NULL DEFAULT 0,
+ manager TEXT NOT NULL DEFAULT '', checked TEXT NOT NULL DEFAULT ''
 );
 `
 
 var ErrLaunchDeferred = errors.New("launch awaits machine capacity")
 
+const deferredPrefix = "queued for machine capacity: "
+
 type LaunchDeferred struct{ Reason string }
 
 func (e *LaunchDeferred) Unwrap() error { return ErrLaunchDeferred }
 
-func (e *LaunchDeferred) Error() string { return "queued for machine capacity: " + e.Reason }
+func (e *LaunchDeferred) Error() string { return deferredPrefix + e.Reason }
 
 func (c *Core) CheckLaunch(n NewLaunch) error {
 	if c.LaunchAdmission == nil {
@@ -33,15 +37,20 @@ func (c *Core) CheckLaunch(n NewLaunch) error {
 	return c.LaunchAdmission(n)
 }
 
+// PendingLaunch is a queued launch: a worker ym new asked for, or the manager or chief Manager names.
 type PendingLaunch struct {
 	ID, State, Reason, Result string
+	Manager                   string `json:",omitempty"`
 	Launch                    NewLaunch
 	Attention                 int64
 	Attempt, AttentionAttempt int
+	Created                   time.Time
+	Checked                   time.Time `json:",omitzero"`
+	seq                       int64
 }
 
 func (s *Store) PendingLaunches() ([]PendingLaunch, error) {
-	rows, err := s.db.Query(`SELECT id,body,state,reason,result,attention,attempt,attention_attempt FROM ym_pending_launches WHERE state IN ('pending','blocked') ORDER BY created,id`)
+	rows, err := s.db.Query(`SELECT rowid,id,body,state,reason,result,manager,created,checked,attention,attempt,attention_attempt FROM ym_pending_launches WHERE state IN ('pending','blocked') ORDER BY created,rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -49,13 +58,15 @@ func (s *Store) PendingLaunches() ([]PendingLaunch, error) {
 	var out []PendingLaunch
 	for rows.Next() {
 		var p PendingLaunch
-		var body string
-		if err := rows.Scan(&p.ID, &body, &p.State, &p.Reason, &p.Result, &p.Attention, &p.Attempt, &p.AttentionAttempt); err != nil {
+		var body, created, checked string
+		if err := rows.Scan(&p.seq, &p.ID, &body, &p.State, &p.Reason, &p.Result, &p.Manager, &created, &checked, &p.Attention, &p.Attempt, &p.AttentionAttempt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(body), &p.Launch); err != nil {
 			return nil, err
 		}
+		p.Created, _ = time.Parse(time.RFC3339Nano, created)
+		p.Checked, _ = time.Parse(time.RFC3339Nano, checked)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -124,7 +135,16 @@ func (c *Core) startPendingLaunchLocked(id string) (Started, error) {
 	if cancelled, err := c.cancelSettled(id, n); cancelled || err != nil {
 		return Started{Message: "assignment no longer outstanding"}, err
 	}
-	err := c.CheckLaunch(n)
+	ahead, err := c.launchesAhead(id)
+	if err != nil {
+		return Started{}, err
+	}
+	if ahead > 0 {
+		reason := fmt.Sprintf("behind %d launches", ahead)
+		_, err := c.Store.db.Exec(`UPDATE ym_pending_launches SET reason=?,checked=? WHERE id=? AND state='pending'`, reason, stamp(c.now()), id)
+		return Started{Message: "queued launch " + id + ": " + reason}, err
+	}
+	err = c.CheckLaunch(n)
 	var deferred *LaunchDeferred
 	var st Started
 	if err == nil {
@@ -135,7 +155,7 @@ func (c *Core) startPendingLaunchLocked(id string) (Started, error) {
 		}
 	}
 	if errors.As(err, &deferred) {
-		_, saveErr := c.Store.db.Exec(`UPDATE ym_pending_launches SET reason=? WHERE id=? AND state='pending'`, deferred.Reason, id)
+		_, saveErr := c.Store.db.Exec(`UPDATE ym_pending_launches SET reason=?,checked=? WHERE id=? AND state='pending'`, deferred.Reason, stamp(c.now()), id)
 		return Started{Message: "queued launch " + id + ": " + deferred.Reason}, saveErr
 	}
 	if _, saveErr := c.Store.db.Exec(`UPDATE ym_pending_launches SET attempt=attempt+1 WHERE id=?`, id); saveErr != nil {
@@ -172,28 +192,60 @@ func (c *Core) cancelSettled(id string, n NewLaunch) (bool, error) {
 	return true, err
 }
 
-func (c *Core) DrainLaunches() error {
-	pending, err := c.Store.PendingLaunches()
+// DrainLaunches admits the first launch in line when the machine has room for it, and records why it waits when not.
+func (c *Core) DrainLaunches(b Board) error {
+	queue, err := c.LaunchQueue()
 	if err != nil {
 		return err
 	}
-	for _, p := range pending {
+	for _, p := range queue {
 		if p.State != "pending" {
 			continue
 		}
 		if err := c.CheckLaunch(p.Launch); err != nil {
 			var deferred *LaunchDeferred
-			if errors.As(err, &deferred) {
-				return nil
+			if !errors.As(err, &deferred) {
+				return err
 			}
-			return err
+			return c.holdLaunch(p, deferred.Reason, len(queue))
 		}
-		if _, err := c.startPendingLaunch(p.ID); err != nil {
-			return err
+		c.heldLaunch = ""
+		c.logLaunch(fmt.Sprintf("launch queue: admits %s, queued %s", launchLabel(p), p.Created.Local().Format(time.Kitchen)))
+		if p.Manager != "" {
+			return c.admitManager(b, p)
 		}
-		return nil
+		_, err := c.startPendingLaunch(p.ID)
+		return err
 	}
 	return nil
+}
+
+func (c *Core) holdLaunch(p PendingLaunch, reason string, queued int) error {
+	if _, err := c.Store.db.Exec(`UPDATE ym_pending_launches SET reason=?,checked=? WHERE id=? AND state='pending'`, reason, stamp(c.now()), p.ID); err != nil {
+		return err
+	}
+	c.Store.invalidate()
+	if c.heldLaunch != p.ID {
+		c.heldLaunch = p.ID
+		c.logLaunch(fmt.Sprintf("launch queue: %s waits for capacity, %d queued: %s", launchLabel(p), queued, reason))
+	}
+	return nil
+}
+
+func (c *Core) logLaunch(line string) {
+	if c.Log != nil {
+		c.Log(line)
+	}
+}
+
+func launchLabel(p PendingLaunch) string {
+	if p.Manager != "" {
+		return p.Launch.Slug + " (" + p.Manager + ")"
+	}
+	if p.Launch.Slug != "" {
+		return p.Launch.Slug + " (" + p.ID + ")"
+	}
+	return p.ID
 }
 
 func launchAttentionQuestion(id string) string { return "Launch " + id + " is blocked" }
@@ -280,10 +332,13 @@ func (c *Core) MoveLaunch(id, host string) (string, error) {
 	}
 	defer unlock()
 	defer c.Store.invalidate()
-	var body, state string
+	var body, state, manager string
 	var attention int64
-	if err := c.Store.db.QueryRow(`SELECT body,state,attention FROM ym_pending_launches WHERE id=?`, id).Scan(&body, &state, &attention); err != nil {
+	if err := c.Store.db.QueryRow(`SELECT body,state,attention,manager FROM ym_pending_launches WHERE id=?`, id).Scan(&body, &state, &attention, &manager); err != nil {
 		return "", err
+	}
+	if manager != "" {
+		return "", fmt.Errorf("launch %s belongs to manager %s; launch move supports worker requests only", id, manager)
 	}
 	if state != "pending" && state != "blocked" {
 		return "", fmt.Errorf("launch %s is %s, not queued", id, state)

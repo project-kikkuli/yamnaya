@@ -78,6 +78,9 @@ func (c *Core) Supervise(b Board) error {
 			errs = append(errs, fmt.Errorf("%s: %w", m.Shown(), err))
 		}
 	}
+	if err := c.DrainLaunches(b); err != nil {
+		errs = append(errs, err)
+	}
 	if o, err = c.LoadOrg(); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -120,29 +123,18 @@ func (c *Core) supervise(b Board, o Org, act activity, m Manager, g Goal, hasGoa
 	starting := !m.LaunchedAt.IsZero() && now.Sub(m.LaunchedAt) < StartGrace && m.LastError == ""
 	switch {
 	case alive && !starting:
+		if err := c.Store.settleManagerLaunch(m.ID, ""); err != nil {
+			return err
+		}
 		if m.Failures > 0 || !m.NextAttempt.IsZero() {
 			m.Failures, m.NextAttempt = 0, timeZero
 			if err := c.Store.SaveManager(m); err != nil {
 				return err
 			}
 		}
-	case !alive && !starting && !now.Before(m.NextAttempt) && c.slot():
-		if err := c.CheckLaunch(NewLaunch{Repo: m.Repo, Directory: m.Directory}); err != nil {
-			m.LastError = err.Error()
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
-			break
-		}
-		previousFailures, previousAttempt := m.Failures, m.NextAttempt
-		m.Failures++
-		m.NextAttempt = now.Add(backoff(m.Failures))
-		m = c.relaunch(b, o, m)
-		if strings.HasPrefix(m.LastError, "queued for machine capacity:") {
-			m.Failures, m.NextAttempt = previousFailures, previousAttempt
-			if err := c.Store.SaveManager(m); err != nil {
-				return err
-			}
+	case !alive && !starting && !now.Before(m.NextAttempt):
+		if err := c.Store.ensureManagerLaunch(m, now); err != nil {
+			return err
 		}
 	}
 	if !hasGoal || m.Retired {

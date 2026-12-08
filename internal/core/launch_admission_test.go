@@ -32,7 +32,7 @@ func TestQueuedWorkerRetainsItsAssignmentAndStartsOnlyOnce(t *testing.T) {
 			if len(w.launches.starts) != before {
 				t.Fatal("pressure created a native agent")
 			}
-			if err := w.core.DrainLaunches(); err != nil {
+			if err := w.core.DrainLaunches(w.board(t)); err != nil {
 				t.Fatal(err)
 			}
 			if len(w.launches.starts) != before {
@@ -40,7 +40,7 @@ func TestQueuedWorkerRetainsItsAssignmentAndStartsOnlyOnce(t *testing.T) {
 			}
 			w.core.LaunchAdmission = nil
 			for range 2 {
-				if err := w.core.DrainLaunches(); err != nil {
+				if err := w.core.DrainLaunches(w.board(t)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -143,7 +143,7 @@ func TestClosingAGoalCancelsItsQueuedWorkerBeforeCapacityReturns(t *testing.T) {
 	}
 	before := len(w.launches.starts)
 	w.core.LaunchAdmission = nil
-	if err := w.core.DrainLaunches(); err != nil {
+	if err := w.core.DrainLaunches(w.board(t)); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := w.core.Store.PendingLaunches()
@@ -209,7 +209,7 @@ func TestBlockedLaunchIsVisibleAndExplicitRetryPreservesIdentity(t *testing.T) {
 		t.Fatalf("missing actionable owner attention: %+v, %v", items, err)
 	}
 	before := len(w.launches.starts)
-	if err := w.core.DrainLaunches(); err != nil {
+	if err := w.core.DrainLaunches(w.board(t)); err != nil {
 		t.Fatal(err)
 	}
 	if len(w.launches.starts) != before {
@@ -255,7 +255,7 @@ func TestMovedLaunchStartsOnlyOnTheOtherHostForTheSameManager(t *testing.T) {
 			}
 			syncWork(t, f)
 			f.a.core.LaunchAdmission = nil
-			if err := f.a.core.DrainLaunches(); err != nil {
+			if err := f.a.core.DrainLaunches(f.a.board(t)); err != nil {
 				t.Fatal(err)
 			}
 			if len(f.a.launches.starts) != 1 || len(f.b.launches.starts) != 1 {

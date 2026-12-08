@@ -114,6 +114,7 @@ type Core struct {
 	reuse       boardReuse
 	paced       PRPace
 	recovery    recovery
+	heldLaunch  string
 	cpu         cpuCache
 	slotted     slotSeen
 	mem         cpuCache

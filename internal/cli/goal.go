@@ -91,7 +91,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 				fmt.Fprintf(cmd.OutOrStdout(), "%s recorded, but ym serve did not start: %v\n", g.Shown(), err)
 			}
 			if m.LastError != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s recorded, but its manager did not start: %s; ym serve retries with backoff\n", g.Shown(), m.LastError)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s recorded, but its manager did not start: %s\n", g.Shown(), notStarted(e.core, m))
 				return nil
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s: its manager runs as %s\nbrief: %s (%s)\nopen: o on the board, or ym open %s\n", g.Shown(), core.Short(m.Session), e.core.BriefURL(g.Shown()), g.BriefPath, m.Session)
@@ -680,6 +680,9 @@ func goalRelaunchCmd(with func(runFunc) func(*cobra.Command, []string) error) *c
 				return err
 			}
 			m, err := e.core.ReplaceManager(b, args[0])
+			if err != nil && m.LastError != "" {
+				return errors.New(notStarted(e.core, m))
+			}
 			if err != nil {
 				return err
 			}
@@ -927,7 +930,7 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 				fmt.Fprintf(cmd.OutOrStdout(), "chief %s recorded, but ym serve did not start: %v\n", m.Shown(), err)
 			}
 			if m.LastError != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "chief %s recorded, but it did not start: %s; ym serve retries with backoff\n", m.Shown(), m.LastError)
+				fmt.Fprintf(cmd.OutOrStdout(), "chief %s recorded, but it did not start: %s\n", m.Shown(), notStarted(e.core, m))
 				return nil
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "chief %s runs as %s\nbrief: %s (%s)\n", m.Shown(), core.Short(m.Session), e.core.BriefURL(m.Shown()), m.BriefPath)
@@ -1147,4 +1150,16 @@ func digestCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.C
 			return nil
 		}),
 	}
+}
+
+// notStarted says why m did not start and, when it waits in the launch queue, its place in line.
+func notStarted(c *core.Core, m core.Manager) string {
+	place, queued, err := c.ManagerLaunchPlace(m.ID)
+	if err != nil {
+		return m.LastError + "; reading the launch queue failed: " + err.Error()
+	}
+	if place == 0 {
+		return m.LastError
+	}
+	return fmt.Sprintf("%s; it is queued, %d of %d in ym launch list, and ym serve starts it in its turn", m.LastError, place, queued)
 }

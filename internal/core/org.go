@@ -289,6 +289,11 @@ func (s *Store) SaveGoal(g Goal) error {
 	if err = changed(res, err); err != nil {
 		return err
 	}
+	if g.Ended() {
+		if err = cancelGoalManagerLaunchIn(tx, num); err != nil {
+			return err
+		}
+	}
 	if g.State == GoalKilled || g.State == GoalDropped {
 		if err = revokeWorkIn(tx, g.ID, g.DoneAt); err != nil {
 			return err
@@ -392,6 +397,11 @@ func (s *Store) SaveManager(m Manager) error {
 		m.Role, m.Remit, m.ParentID, m.GoalID, m.Session, m.Harness, m.Repo, m.Directory, m.BriefPath, m.ArtifactURL,
 		m.Retired, stamp(m.LaunchedAt), m.Failures, stamp(m.NextAttempt), m.LastError, m.Nudges, stamp(m.NudgedAt), m.Profile, m.ConfigRoot, num); err != nil {
 		return err
+	}
+	if m.Retired {
+		if err = cancelRetiredManagerLaunchIn(tx, m.ID); err != nil {
+			return err
+		}
 	}
 	if m.Session != "" {
 		at := now()

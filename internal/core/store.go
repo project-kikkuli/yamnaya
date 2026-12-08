@@ -338,7 +338,7 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate activation attention: %w", err)
 	}
-	if err := addColumns(db, `ym_pending_launches attention INTEGER NOT NULL DEFAULT 0`, `ym_pending_launches attempt INTEGER NOT NULL DEFAULT 0`, `ym_pending_launches attention_attempt INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if err := addColumns(db, `ym_pending_launches attention INTEGER NOT NULL DEFAULT 0`, `ym_pending_launches attempt INTEGER NOT NULL DEFAULT 0`, `ym_pending_launches attention_attempt INTEGER NOT NULL DEFAULT 0`, `ym_pending_launches manager TEXT NOT NULL DEFAULT ''`, `ym_pending_launches checked TEXT NOT NULL DEFAULT ''`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate launch attention: %w", err)
 	}

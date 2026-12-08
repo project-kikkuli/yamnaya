@@ -288,6 +288,11 @@ func (s *Store) commitVerdict(g Goal, v Verification, verdict string, findings [
 	if err != nil {
 		return g, err
 	}
+	if g.Ended() {
+		if err = cancelGoalManagerLaunchIn(tx, strings.TrimPrefix(g.ID, "goal")); err != nil {
+			return g, err
+		}
+	}
 	if err = eventIn(tx, g.ID, kind, payload, fmt.Sprintf("completion:%d:verdict", v.ID), at, verdict == VerdictPass); err != nil {
 		return g, err
 	}

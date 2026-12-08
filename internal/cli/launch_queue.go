@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -11,7 +12,7 @@ func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *co
 	cmd := &cobra.Command{Use: "launch", Short: "Inspect queued launches and recover blocked requests"}
 	var asJSON bool
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: with(func(e *env, cmd *cobra.Command, _ []string) error {
-		pending, err := e.core.Store.PendingLaunches()
+		pending, err := e.core.LaunchQueue()
 		if err != nil {
 			return err
 		}
@@ -23,7 +24,10 @@ func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *co
 			if reason == "" {
 				reason = p.Result
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", p.ID, p.State, reason)
+			if p.Manager != "" {
+				reason = "manager " + p.Launch.Slug + " (" + p.Manager + ") " + reason
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", p.ID, p.State, strings.TrimSpace(reason))
 		}
 		return nil
 	})}

@@ -497,13 +497,21 @@ func (c *Core) ReplaceManager(b Board, ref string) (Manager, error) {
 	if err != nil {
 		return m, err
 	}
-	if s, ok := b.Session(m.Session); ok {
+	s, live := b.Session(m.Session)
+	if live {
 		if _, err := c.Stop(s); err != nil {
 			return m, err
 		}
 	}
 	m.Failures, m.NextAttempt = 0, timeZero
-	m = c.launch(b, o, m)
+	if _, remote := c.RepoHost(m.Repo); live && !remote {
+		var turn bool
+		if m, turn = c.claimTurn(m); turn {
+			m = c.startClaimed(b, o, m, false)
+		}
+	} else {
+		m = c.launch(b, o, m)
+	}
 	if m.LastError != "" {
 		return m, errors.New(m.LastError)
 	}
@@ -542,14 +550,42 @@ func (c *Core) launch(b Board, o Org, m Manager) Manager { return c.start(b, o, 
 // relaunch brings m back: its own session resumed when ym launched it and can, else a fresh one as launch starts.
 func (c *Core) relaunch(b Board, o Org, m Manager) Manager { return c.start(b, o, m, true) }
 
+// start launches m when nothing waits ahead of it and the machine has room; otherwise m waits in the launch queue for its turn.
 func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
+	if _, remote := c.RepoHost(m.Repo); !remote {
+		var turn bool
+		if m, turn = c.takeManagerTurn(m); !turn {
+			return m
+		}
+	}
+	return c.startClaimed(b, o, m, resume)
+}
+
+func (c *Core) startClaimed(b Board, o Org, m Manager, resume bool) Manager {
+	m, deferred := c.startSession(b, o, m, resume)
+	var err error
+	if deferred != nil {
+		err = c.Store.deferManagerLaunch(m, deferred.Reason, c.now())
+	} else {
+		err = c.Store.settleManagerLaunch(m.ID, m.LastError)
+	}
+	if err != nil {
+		m.LastError = err.Error()
+		c.Store.SaveManager(m)
+	}
+	return m
+}
+
+func (c *Core) startSession(b Board, o Org, m Manager, resume bool) (Manager, *LaunchDeferred) {
 	if host, ok := c.RepoHost(m.Repo); ok {
-		return c.handOff(o, m, host)
+		return c.handOff(o, m, host), nil
 	}
 	if err := c.CheckLaunch(NewLaunch{Repo: m.Repo, Directory: m.Directory}); err != nil {
 		m.LastError, m.LaunchedAt = err.Error(), timeZero
 		c.Store.SaveManager(m)
-		return m
+		var deferred *LaunchDeferred
+		errors.As(err, &deferred)
+		return m, deferred
 	}
 	if m.Role == RoleChief && m.Directory == "" {
 		m.Directory = filepath.Join(c.StateDir, "chiefs", m.ID, "workspace")
@@ -558,12 +594,12 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 	if c.Launches == nil {
 		m.LastError = "ym's launcher is unavailable"
 		c.Store.SaveManager(m)
-		return m
+		return m, nil
 	}
 	m.LastError = ""
 	if err := c.Store.SaveManager(m); err != nil {
 		m.LastError = err.Error()
-		return m
+		return m, nil
 	}
 	waiting := c.waitingFor(o, m)
 	events, heard := c.missed(o, m)
@@ -579,18 +615,19 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 				}
 				heard(c.now())
 			}
-			return resumed
+			return resumed, nil
 		}
 	}
 	st, err := c.Launches.Start(NewLaunch{Request: activationID(m.ID, "manager-start", m.Session), Prompt: prompt, Harness: m.Harness, Profile: m.Profile, ConfigRoot: m.ConfigRoot, Repo: m.Repo, Directory: m.Directory, Slug: m.Shown(),
 		Session: uuid.NewString(), Await: true})
 	if err != nil {
 		m.LastError = err.Error()
-		if errors.Is(err, ErrLaunchDeferred) {
+		var deferred *LaunchDeferred
+		if errors.As(err, &deferred) {
 			m.LaunchedAt = timeZero
 		}
 		c.Store.SaveManager(m)
-		return m
+		return m, deferred
 	}
 	for _, msg := range waiting {
 		c.Store.Claim(msg.Seq, MsgInbox)
@@ -599,7 +636,7 @@ func (c *Core) start(b Board, o Org, m Manager, resume bool) Manager {
 	m.Session, m.LastError = st.Session, ""
 	m.Profile, m.ConfigRoot = st.Profile, st.ConfigRoot
 	c.Store.SaveManager(m)
-	return m
+	return m, nil
 }
 
 func shortName(ask string) string {
