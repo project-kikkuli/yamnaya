@@ -206,8 +206,8 @@ func TestWireIdleFixtureExposesOneNativeSession(t *testing.T) {
 // screen is what the login's sessions print from their next landing on.
 func (w *wireWorld) screen(t *testing.T, p profile.Profile, text, status string) {
 	t.Helper()
-	putProfileFile(t, filepath.Join(p.Root, "screen.txt"), text)
 	putProfileFile(t, filepath.Join(p.Root, "status"), status)
+	putProfileFile(t, filepath.Join(p.Root, "screen.txt"), text)
 }
 
 // shows waits for every running session on p's login to show text.

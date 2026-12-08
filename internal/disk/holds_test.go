@@ -61,8 +61,11 @@ func TestPanesReadsEveryTmuxServerOfTheUserAndPassesOverDeadSockets(t *testing.T
 	t.Setenv("TMUX_TMPDIR", tmp)
 	work := t.TempDir()
 	sock := tmuxtest.Socket(t)
-	if out, err := exec.Command("tmux", "-L", sock, "-f", "/dev/null", "new-session", "-d", "-c", work, "sleep", "600").CombinedOutput(); err != nil {
+	if out, err := exec.Command("tmux", "-L", sock, "-f", "/dev/null", "new-session", "-d", "-c", work, "sh", "-c", `tmux wait-for -S ready; exec sleep 600`).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
+	}
+	if out, err := exec.Command("tmux", "-L", sock, "wait-for", "ready").CombinedOutput(); err != nil {
+		t.Fatalf("pane readiness: %v %s", err, out)
 	}
 	dead := filepath.Join(TmuxDir(), "gone")
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: dead, Net: "unix"})
