@@ -14,6 +14,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "ym:", err)
 		os.Exit(1)
 	}
+	cli.RestoreSSHAgent()
 	cli.AdoptChildren()
 	err := cli.NewRoot().Execute()
 	if errors.Is(err, tui.ErrRestart) {
