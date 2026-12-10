@@ -330,7 +330,7 @@ func installCmd() *cobra.Command {
 	var statusline bool
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install the ym skill for Claude Code and Codex",
+		Short: "Install the ym skill for Claude Code, Codex and Antigravity",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			home, err := os.UserHomeDir()
@@ -350,6 +350,7 @@ func installCmd() *cobra.Command {
 				{shared, src},
 				{filepath.Join(home, ".claude", "skills", "ym"), shared},
 				{filepath.Join(home, ".codex", "skills", "ym"), shared},
+				{filepath.Join(home, ".gemini", "skills", "ym"), shared},
 			} {
 				if err := symlink(l[0], l[1]); err != nil {
 					return err

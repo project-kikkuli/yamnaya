@@ -344,7 +344,7 @@ func (m Model) footer() []string {
 			if account == "" {
 				account = "auto"
 			}
-			label += pal.dim.Render(" [tab: "+core.Other(m.newL.Harness)+"]") + " account: " + pal.bold.Render(account) + pal.dim.Render(" ⇧⇥")
+			label += pal.dim.Render(" [tab: "+nextLaunchHarness(m.newL.Harness)+"]") + " account: " + pal.bold.Render(account) + pal.dim.Render(" ⇧⇥")
 		}
 		if m.launchOn != "" && m.launching() {
 			label += " on " + m.hostTag(m.launchOn)

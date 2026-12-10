@@ -2210,7 +2210,7 @@ func (m *Model) nextLaunchProfile() {
 
 // flipLaunchHarness switches harness and keeps the chosen account when the other harness has one by that name.
 func (m *Model) flipLaunchHarness() {
-	m.newL.Harness = core.Other(m.newL.Harness)
+	m.newL.Harness = nextLaunchHarness(m.newL.Harness)
 	if !slices.ContainsFunc(m.launchProfiles(), func(p core.LoginProfile) bool { return p.Harness == m.newL.Harness && p.ID == m.newL.Profile }) {
 		m.newL.Profile = ""
 	}

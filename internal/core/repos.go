@@ -327,6 +327,8 @@ func (c *Core) StartNew(n NewLaunch) (string, error) {
 		args := append([]string{"new", "--host", host, "--repo", c.RepoForHost(n.Repo), "--source", n.Source}, c.SourceOf(n.Repo).Args()...)
 		if n.Harness == "codex" {
 			args = append(args, "--codex")
+		} else if n.Harness == "agy" {
+			args = append(args, "--agy")
 		}
 		if n.Slug != "" {
 			args = append(args, "--slug", n.Slug)

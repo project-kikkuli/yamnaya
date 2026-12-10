@@ -47,6 +47,9 @@ func switchAuthentication(p profile.Profile, cwd string) error {
 // loginConfigured is what can be read from the login's files, with no process to wait for.
 func loginConfigured(p profile.Profile, cwd string) error {
 	login := loginRequired(p)
+	if p.Harness == "agy" {
+		return p.ValidateSubscription(cwd)
+	}
 	if p.Account == "" || !p.SubscriptionSafe(cwd) {
 		return fmt.Errorf("%s", login)
 	}
@@ -74,6 +77,9 @@ func nativeStatusContext(parent context.Context, p profile.Profile, timeout time
 		return err
 	}
 	args := []string{"auth", "status", "--json"}
+	if p.Harness == "agy" {
+		args = []string{"-p", "/usage", "--output-format", "json"}
+	}
 	if p.Harness == "codex" {
 		args = []string{"-c", "sqlite_home=" + strconv.Quote(sqliteRoot(p)), "login", "status"}
 	}
@@ -88,6 +94,14 @@ func nativeStatusContext(parent context.Context, p profile.Profile, timeout time
 	exited := errors.As(err, &exit)
 	if ctx.Err() != nil || exited && !exit.Exited() {
 		return fmt.Errorf("%s: %w", login, errStatusUnanswered)
+	}
+	if p.Harness == "agy" && err == nil {
+		var result struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(out, &result) != nil || result.Status != "SUCCESS" {
+			return fmt.Errorf("%s (native subscription status unavailable)", login)
+		}
 	}
 	if p.Harness == "claude" {
 		var status struct {

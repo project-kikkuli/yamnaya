@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/project-kikkuli/yamnaya/internal/core"
+	"github.com/project-kikkuli/yamnaya/internal/harness/agy"
 	"github.com/project-kikkuli/yamnaya/internal/harness/claude"
 	"github.com/project-kikkuli/yamnaya/internal/harness/codex"
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
@@ -90,7 +91,7 @@ func newLauncher(dir string) (launcher, error) {
 
 // bin is the absolute path of a harness binary, so the ym server needs no PATH of its own.
 func bin(harnessName string) (string, error) {
-	name := map[string]string{claude.Name: claude.New().Bin, codex.Name: codex.New().Bin}[harnessName]
+	name := map[string]string{claude.Name: claude.New().Bin, codex.Name: codex.New().Bin, agy.Name: agy.New("").Bin}[harnessName]
 	path, err := exec.LookPath(name)
 	if err != nil {
 		return "", fmt.Errorf("%s not found on PATH: %w", name, err)
@@ -113,6 +114,9 @@ func startArgv(rec launch.Record) ([]string, error) {
 	}
 	prompt := rec.Prompt + slotNote + "\n\n" + core.UnreadChatNotice
 	model := envModel(rec.Harness)
+	if rec.Harness == agy.Name {
+		return managedAgyArgv(rec, b, prompt, model, false)
+	}
 	if rec.Harness == claude.Name {
 		argv := claude.Argv(b, "--session-id", rec.Session)
 		if model != "" {
@@ -128,7 +132,7 @@ func startArgv(rec launch.Record) ([]string, error) {
 
 // envModel is the model the environment pins every session of harnessName to; rehearsals set it so their sessions run on a cheap model.
 func envModel(harnessName string) string {
-	return os.Getenv(map[string]string{claude.Name: "YAMNAYA_CLAUDE_MODEL", codex.Name: "YAMNAYA_CODEX_MODEL"}[harnessName])
+	return os.Getenv(map[string]string{claude.Name: "YAMNAYA_CLAUDE_MODEL", codex.Name: "YAMNAYA_CODEX_MODEL", agy.Name: "YAMNAYA_AGY_MODEL"}[harnessName])
 }
 
 // slotNote ends every prompt ym starts an agent on, so heavy work across all agents shares the machine's slots.
@@ -151,6 +155,13 @@ func resumeArgv(rec launch.Record, prompt string) ([]string, error) {
 	b, err := bin(rec.Harness)
 	if err != nil {
 		return nil, err
+	}
+	if rec.Harness == agy.Name {
+		model := rec.Model
+		if model == "" {
+			model = envModel(rec.Harness)
+		}
+		return managedAgyArgv(rec, b, prompt, model, true)
 	}
 	var argv []string
 	if rec.Harness == claude.Name {
@@ -184,6 +195,9 @@ func conversation(rec launch.Record) (string, error) {
 	if rec.Session == "" {
 		return "", nil
 	}
+	if rec.Harness == agy.Name {
+		return recordAgy(rec).Conversation(rec.Session)
+	}
 	if rec.Harness == codex.Name {
 		return recordCodex(rec).Conversation(rec.Session)
 	}
@@ -194,6 +208,9 @@ func conversation(rec launch.Record) (string, error) {
 func transcript(rec launch.Record) string {
 	if rec.Session == "" {
 		return ""
+	}
+	if rec.Harness == agy.Name {
+		return recordAgy(rec).Transcript(rec.Session)
 	}
 	if rec.Harness == codex.Name {
 		return recordCodex(rec).Transcript(rec.Session)
@@ -472,7 +489,10 @@ func (l launcher) Start(n core.NewLaunch) (core.Started, error) {
 	switch n.Harness {
 	case codex.Name:
 		rec.Harness = codex.Name
-	case "", claude.Name:
+	case "", claude.Name, agy.Name:
+		if n.Harness == agy.Name {
+			rec.Harness = agy.Name
+		}
 		rec.Session = n.Session
 		if rec.Session == "" {
 			rec.Session = uuid.NewString()
@@ -604,7 +624,7 @@ func (l launcher) await(rec launch.Record) (launch.Record, error) {
 }
 
 func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
-	var useCodex bool
+	var useCodex, useAgy bool
 	var repo, slug, selected, source, host, spawnedBy string
 	var src core.RepoSource
 	cmd := &cobra.Command{
@@ -629,6 +649,9 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 			n := core.NewLaunch{Host: host, Prompt: args[0], Harness: claude.Name, Repo: repo, Slug: slug, Profile: selected, Source: source}
 			if useCodex {
 				n.Harness = codex.Name
+			}
+			if useAgy {
+				n.Harness = agy.Name
 			}
 			var err error
 			if n.Repo == "" {
@@ -659,6 +682,8 @@ func newCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Comm
 	}
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile id on this host")
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "start codex instead of claude")
+	cmd.Flags().BoolVar(&useAgy, "agy", false, "start Antigravity with its subscription login")
+	cmd.MarkFlagsMutuallyExclusive("codex", "agy")
 	cmd.Flags().StringVar(&repo, "repo", "", "repository to branch from, by path or by any part of its name (default: the current directory's)")
 	cmd.Flags().StringVar(&src.Origin, "origin", "", "clone the repository from this origin when this host has none")
 	cmd.Flags().StringVar(&src.At, "clone-at", "", "where under home that clone goes (default: ~/src/<name>)")

@@ -113,7 +113,7 @@ func loginPool(ps []Profile) []PooledLogin {
 		out = append(out, l)
 	}
 	for _, p := range ps {
-		if p.Pushed {
+		if p.Pushed || p.Harness == "agy" {
 			continue
 		}
 		var l PooledLogin

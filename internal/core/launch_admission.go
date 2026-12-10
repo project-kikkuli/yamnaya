@@ -369,6 +369,8 @@ func (c *Core) MoveLaunch(id, host string) (string, error) {
 		args := []string{"new", "--host", host, "--repo", c.RepoForHost(n.Repo), "--source", n.Source}
 		if n.Harness == "codex" {
 			args = append(args, "--codex")
+		} else if n.Harness == "agy" {
+			args = append(args, "--agy")
 		}
 		if n.Slug != "" {
 			args = append(args, "--slug", n.Slug)

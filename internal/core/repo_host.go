@@ -81,6 +81,8 @@ func goalArgs(name, ask, repo, harness, profile, under string) []string {
 	}
 	if harness == "codex" {
 		args = append(args, "--codex")
+	} else if harness == "agy" {
+		args = append(args, "--agy")
 	}
 	if profile != "" {
 		args = append(args, "--profile", profile)
@@ -96,6 +98,8 @@ func (c *Core) chiefArgs(name, remit, repo, harness, profile string, children []
 	args := []string{"chief", "--repo", repo}
 	if harness == "codex" {
 		args = append(args, "--codex")
+	} else if harness == "agy" {
+		args = append(args, "--agy")
 	}
 	if profile != "" {
 		args = append(args, "--profile", profile)

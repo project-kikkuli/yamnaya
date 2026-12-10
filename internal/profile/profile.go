@@ -98,6 +98,9 @@ func load(dir string, persist bool) ([]Profile, error) {
 		return nil, err
 	}
 	out = append(out, saved...)
+	if _, err := os.Stat(AgyDefault().Root); err == nil {
+		out = append(out, AgyDefault())
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Harness != out[j].Harness {
 			return out[i].Harness < out[j].Harness
@@ -156,6 +159,9 @@ func withAccounts(saved []Profile) []Profile {
 	return ps
 }
 func Find(ps []Profile, harness, id string) (Profile, error) {
+	if harness == "agy" && ID(id) == "default" {
+		return AgyDefault(), nil
+	}
 	for _, p := range ps {
 		if p.Harness == harness && p.ID == ID(id) {
 			return p, nil
@@ -268,6 +274,9 @@ func Write(path string, b []byte) error {
 	return parent.Sync()
 }
 func (p Profile) Argv(args []string) []string {
+	if p.Harness == "agy" {
+		return append([]string{"env", "-u", "YAMNAYA_ACCOUNT", "YAMNAYA_PROFILE=default"}, args...)
+	}
 	prefix := []string{"env"}
 	for _, k := range []string{EnvKey(p.Harness), "YAMNAYA_PROFILE", "YAMNAYA_ACCOUNT"} {
 		prefix = append(prefix, "-u", k)
@@ -302,6 +311,16 @@ func (p Profile) Argv(args []string) []string {
 	return append(prefix, args...)
 }
 func (p Profile) Environment(base []string) []string {
+	if p.Harness == "agy" {
+		out := []string{}
+		for _, e := range base {
+			k, _, _ := strings.Cut(e, "=")
+			if k != "YAMNAYA_ACCOUNT" && k != "YAMNAYA_PROFILE" {
+				out = append(out, e)
+			}
+		}
+		return append(out, "YAMNAYA_PROFILE=default")
+	}
 	out := []string{}
 	for _, e := range base {
 		k, _, _ := strings.Cut(e, "=")

@@ -23,7 +23,7 @@ import (
 func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var repo, selected, under, host, name string
 	var src core.RepoSource
-	var useCodex bool
+	var useCodex, useAgy bool
 	cmd := &cobra.Command{
 		Use:   "goal [--codex] [--host HOST] [--repo NAME|PATH] [--under CHIEF] [--name NAME] <ask>",
 		Short: "Hand a goal to a new manager that owns it until it is done; its agents report to it, not to you",
@@ -60,7 +60,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 					return err
 				}
 				if to != e.core.SelfName() {
-					g, err := e.core.NewGoalOn(to, name, args[0], repo, harnessFlag(useCodex), under, requester, selected)
+					g, err := e.core.NewGoalOn(to, name, args[0], repo, harnessChoice(useCodex, useAgy), under, requester, selected)
 					if err != nil {
 						return err
 					}
@@ -79,7 +79,7 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 			if err != nil {
 				return err
 			}
-			g, m, err := e.core.NewGoalNamed(name, args[0], dir, harnessFlag(useCodex), under, selected)
+			g, m, err := e.core.NewGoalNamed(name, args[0], dir, harnessChoice(useCodex, useAgy), under, selected)
 			if err != nil {
 				return err
 			}
@@ -103,6 +103,8 @@ func goalCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *co
 	cmd.Flags().StringVar(&src.At, "clone-at", "", "where under home that clone goes (default: ~/src/<name>)")
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile for the manager and verifiers")
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "run the manager, and the goal's verifiers, on codex instead of claude")
+	cmd.Flags().BoolVar(&useAgy, "agy", false, "run the manager and verifiers on Antigravity")
+	cmd.MarkFlagsMutuallyExclusive("codex", "agy")
 	cmd.Flags().StringVar(&under, "under", "", "chief the goal's manager reports to, or host/chief on another host (default: the calling chief, else you)")
 	cmd.Flags().StringVar(&name, "name", "", "the goal's name, kebab-case, with a numeric suffix if it is in use (default: a short name made from the ask)")
 	cmd.Flags().StringVar(&host, "host", "", "start the goal on this host, by name, @nickname or owner, in the repository --repo names there; one ym reaches only through relays gets it when it next syncs")
@@ -876,7 +878,7 @@ func goalAuthorityCmd(with func(runFunc) func(*cobra.Command, []string) error) *
 func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var repo, remit, over, selected, host string
 	var src core.RepoSource
-	var useCodex bool
+	var useCodex, useAgy bool
 	cmd := &cobra.Command{
 		Use:   "chief [--codex] [--repo R] [--remit TEXT] [--over ID,ID] <name>",
 		Short: "Start a chief that oversees managers and other chiefs, reads their briefs and steers them",
@@ -899,7 +901,7 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 				if over != "" {
 					children = strings.Split(over, ",")
 				}
-				out, err := e.core.NewChiefOn(to, strings.Join(args, " "), remit, repo, harnessFlag(useCodex), selected, children)
+				out, err := e.core.NewChiefOn(to, strings.Join(args, " "), remit, repo, harnessChoice(useCodex, useAgy), selected, children)
 				if err != nil {
 					return err
 				}
@@ -918,7 +920,7 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 			if over != "" {
 				children = strings.Split(over, ",")
 			}
-			m, err := e.core.NewChief(strings.Join(args, " "), remit, dir, harnessFlag(useCodex), children, selected)
+			m, err := e.core.NewChief(strings.Join(args, " "), remit, dir, harnessChoice(useCodex, useAgy), children, selected)
 			if err != nil {
 				return err
 			}
@@ -945,6 +947,8 @@ func chiefCmd(with, hosts func(runFunc) func(*cobra.Command, []string) error) *c
 	cmd.Flags().StringVar(&over, "over", "", "managers, goals or chiefs it starts over, comma separated")
 	cmd.Flags().StringVar(&selected, "profile", "", "login profile for the chief")
 	cmd.Flags().BoolVar(&useCodex, "codex", false, "run the chief on codex instead of claude")
+	cmd.Flags().BoolVar(&useAgy, "agy", false, "run the chief on Antigravity")
+	cmd.MarkFlagsMutuallyExclusive("codex", "agy")
 	cmd.AddCommand(&cobra.Command{
 		Use:   "attach <child> <chief>",
 		Short: "Put a manager or chief under a chief; either may run on another host, named host/id",
@@ -1162,4 +1166,11 @@ func notStarted(c *core.Core, m core.Manager) string {
 		return m.LastError
 	}
 	return fmt.Sprintf("%s; it is queued, %d of %d in ym launch list, and ym serve starts it in its turn", m.LastError, place, queued)
+}
+
+func harnessChoice(useCodex, useAgy bool) string {
+	if useAgy {
+		return "agy"
+	}
+	return harnessFlag(useCodex)
 }

@@ -168,10 +168,10 @@ func managerHarness(harness string) (string, error) {
 	switch harness {
 	case "":
 		return "claude", nil
-	case "claude", "codex":
+	case "claude", "codex", "agy":
 		return harness, nil
 	}
-	return "", fmt.Errorf("a manager runs on claude or codex, not %s", harness)
+	return "", fmt.Errorf("a manager runs on claude or codex or agy, not %s", harness)
 }
 
 // NewChief records a chief over children, managers or chiefs by id, and starts its session in repo on harness.

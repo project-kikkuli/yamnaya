@@ -9,6 +9,9 @@ import (
 )
 
 func Identity(p Profile) string {
+	if p.Harness == "agy" {
+		return ""
+	}
 	if p.ID == "default" && !p.SubscriptionSafe("") {
 		return ""
 	}

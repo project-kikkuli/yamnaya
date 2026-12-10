@@ -43,6 +43,9 @@ func decodeClaudeSettings(b []byte) (claudeSettings, error) {
 }
 
 func (p Profile) ValidateSubscription(cwd string) error {
+	if p.Harness == "agy" {
+		return validateAgySubscription(p)
+	}
 	if err := p.DefaultConstraint(); err != nil {
 		return err
 	}
@@ -98,6 +101,9 @@ func (p Profile) ValidateSubscription(cwd string) error {
 }
 
 func (p Profile) SubscriptionSafe(cwd string) bool {
+	if p.Harness == "agy" {
+		return validateAgySubscription(p) == nil
+	}
 	if p.DefaultConstraint() != nil {
 		return false
 	}

@@ -100,6 +100,9 @@ func (c *Core) chiefPrompt(sb *strings.Builder, o Org, m Manager) {
 
 // modelName is how an agent on harness signs what it writes to people.
 func modelName(harness string) string {
+	if harness == "agy" {
+		return "Gemini"
+	}
 	if harness == "codex" {
 		return "Codex"
 	}
@@ -108,6 +111,9 @@ func modelName(harness string) string {
 
 // newAgent is the command m starts an agent with: on its own harness, saying how to start one on the other.
 func newAgent(m Manager) string {
+	if m.Harness == "agy" {
+		return fmt.Sprintf("ym new --agy --repo %s \"<prompt>\" (use --codex for Codex or omit both flags for Claude)", m.Repo)
+	}
 	if m.Harness == "codex" {
 		return fmt.Sprintf("ym new --codex --repo %s \"<prompt>\" (leave out --codex for a Claude agent)", m.Repo)
 	}

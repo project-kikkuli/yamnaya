@@ -87,18 +87,18 @@ func (m Model) remoteArgs(text string) ([]string, error) {
 	switch m.inKind {
 	case inNew:
 		args = []string{"new"}
-		if m.newL.Harness == "codex" {
-			args = append(args, "--codex")
+		if m.newL.Harness == "codex" || m.newL.Harness == "agy" {
+			args = append(args, "--"+m.newL.Harness)
 		}
 	case inGoal:
 		args = []string{"goal"}
-		if m.newL.Harness == "codex" {
-			args = append(args, "--codex")
+		if m.newL.Harness == "codex" || m.newL.Harness == "agy" {
+			args = append(args, "--"+m.newL.Harness)
 		}
 	case inRemit:
 		args = []string{"chief"}
-		if m.newL.Harness == "codex" {
-			args = append(args, "--codex")
+		if m.newL.Harness == "codex" || m.newL.Harness == "agy" {
+			args = append(args, "--"+m.newL.Harness)
 		}
 		if text != "" {
 			args = append(args, "--remit", text)
@@ -154,4 +154,15 @@ func (m Model) launchRemote(text string) (tea.Model, tea.Cmd) {
 		}
 		return "started on " + tag + ": " + first, c.Store.SetLaunchTarget(host)
 	})
+}
+
+func nextLaunchHarness(h string) string {
+	switch h {
+	case "claude":
+		return "codex"
+	case "codex":
+		return "agy"
+	default:
+		return "claude"
+	}
 }

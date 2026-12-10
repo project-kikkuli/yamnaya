@@ -366,7 +366,8 @@ func TestTabPicksTheHarnessOfAGoalOrChiefAndTheNextOneStartsOnIt(t *testing.T) {
 	}{
 		{"goal on claude", goal, nil, 0, "claude"},
 		{"goal on codex", goal, nil, 1, "codex"},
-		{"goal picked back to claude", goal, nil, 2, "claude"},
+		{"goal on agy", goal, nil, 2, "agy"},
+		{"goal picked back to claude", goal, nil, 3, "claude"},
 		{"chief on codex", chief, []string{"enter"}, 1, "codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -378,7 +379,7 @@ func TestTabPicksTheHarnessOfAGoalOrChiefAndTheNextOneStartsOnIt(t *testing.T) {
 			for range c.tabs {
 				m = press(t, m, "tab")
 			}
-			if v := ansi.Strip(strings.Join(m.footer(), "\n")); !strings.Contains(v, "new "+c.want+" ") || !strings.Contains(v, "[tab: "+core.Other(c.want)+"]") {
+			if v := ansi.Strip(strings.Join(m.footer(), "\n")); !strings.Contains(v, "new "+c.want+" ") || !strings.Contains(v, "[tab: "+nextLaunchHarness(c.want)+"]") {
 				t.Fatalf("prompt does not show %s and the switch:\n%s", c.want, v)
 			}
 			m = press(t, m, strings.Split("ship it", "")...)

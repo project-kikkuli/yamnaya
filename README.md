@@ -4,6 +4,10 @@
 You type a goal once. A manager owns it until it is done, runs its own agents, answers their questions and checks its own work.
 The board shows every goal as a mountain, with your queue of things only you can settle floating over it.
 
+Antigravity uses the native `agy` CLI and its personal subscription. Sign in on each host with `agy`, then use `ym new --agy`, `ym goal --agy`, or `ym chief --agy`; the board's Tab selector also offers agy. `ym install` links the ym skill into Gemini's native global skill directory. Existing native Antigravity MCP configuration remains available to the child process. `YAMNAYA_AGY_MODEL` selects a native model; omitted means the account's current model.
+
+Antigravity has one native login per host, without isolated profile pooling. ym discovers sessions it launches, persists the native conversation identity, and resumes that conversation. It does not discover unrelated native sessions or transfer conversations between agy and Claude/Codex. Native stream acknowledgements confirm delivery; an unconfirmed delivery remains uncertain and is never replayed automatically. Inspect subscription quota with `agy -p /usage`.
+
 The board and ordinary usage reads observe persisted accounting. The collector runs in `ym serve`; `ym usage --refresh` explicitly collects new transcript usage. Discovery inventories are reused while transcript directories are unchanged, historical files are revisited within two minutes, and parsing uses at most two workers. A saved workstation launch target applies to CLI launches as well as the board; an unavailable workstation keeps its work queued there.
 
 New launches wait when their machine has memory pressure, saturated processor load, manual throttling or less than 10% filesystem space. Their identities and requests survive restart. Background reconciliation never removes worktrees. `ym serve`'s automatic disk pass frees only what is provably dead (see `ym disk auto`); the wider cleanup stays the explicit `ym disk reclaim` and `ym gc`.

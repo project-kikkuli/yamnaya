@@ -13,6 +13,7 @@ import (
 
 	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/gh"
+	"github.com/project-kikkuli/yamnaya/internal/harness/agy"
 	"github.com/project-kikkuli/yamnaya/internal/harness/claude"
 	"github.com/project-kikkuli/yamnaya/internal/harness/codex"
 	"github.com/project-kikkuli/yamnaya/internal/health"
@@ -54,7 +55,7 @@ func Wire(path string) (*core.Core, error) {
 		LaunchAdmission: machineLaunchAdmission(filepath.Dir(path)),
 		Store:           st,
 		Scoped:          !core.DefaultStateDir(filepath.Dir(path)),
-		Harnesses:       []core.Harness{cl, cx},
+		Harnesses:       []core.Harness{cl, cx, agy.New(filepath.Dir(path))},
 		Hosts:           []core.Host{tmux.New(), srv},
 		Front:           app.New().Front,
 		Procs:           proc.List,

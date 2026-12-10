@@ -149,6 +149,9 @@ func (l launcher) switchProfile(ref, id, reason string) (core.SwitchOutcome, err
 	if !recorded && live.ID == "" {
 		return none, fmt.Errorf("no session %q to switch", ref)
 	}
+	if rec.Harness == "agy" || live.Harness == "agy" || l.toHarness == "agy" {
+		return none, errors.New("Antigravity uses one native host login; profile switching and cross-harness transfer are unavailable; use native resume")
+	}
 	var midTurn error
 	if live.ID != "" {
 		if err := switchIdentity(live, rec); err != nil {

@@ -21,7 +21,7 @@ import (
 
 func profilesCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	var asJSON bool
-	cmd := &cobra.Command{Use: "profiles", Short: "List isolated Claude and Codex logins on this host", Args: cobra.NoArgs, RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "profiles", Short: "List Claude/Codex profiles and the Antigravity native host login", Args: cobra.NoArgs, RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
 		ps, err := profile.Load(e.core.StateDir)
 		if err != nil {
 			return err
@@ -64,7 +64,7 @@ func profilesCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 	add.Flags().StringVar(&root, "root", "", "native config directory, absolute or under ~/ on this host (default: new isolated root in ym state)")
 	add.Flags().StringVar(&label, "label", "", "display label, independent of account identity")
 	var deviceAuth bool
-	login := &cobra.Command{Use: "login <claude|codex> <id>", Short: "Run native login in the selected profile", Args: func(cmd *cobra.Command, args []string) error {
+	login := &cobra.Command{Use: "login <claude|codex|agy> <id>", Short: "Run native login in the selected profile", Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.ExactArgs(2)(cmd, args); err != nil {
 			return err
 		}
@@ -92,6 +92,9 @@ func profilesCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			return err
 		}
 		argv := []string{"auth", "login", "--claudeai"}
+		if p.Harness == "agy" {
+			argv = nil
+		}
 		if p.Harness == "codex" {
 			argv = []string{"login"}
 			if p.ID != "default" {
@@ -207,6 +210,9 @@ func scopedArgv(rec launch.Record, args []string) []string {
 // prepareRecord readies rec's config before its agent starts: its directory trusted and, for Claude Code, onboarding done, so
 // the first screen is the prompt.
 func prepareRecord(rec launch.Record) error {
+	if rec.Harness == "agy" {
+		return recordProfile(rec).ValidateSubscription(rec.Worktree.Path)
+	}
 	if err := launch.TrustRoot(rec.Harness, rec.ConfigRoot, rec.Worktree.Path, rec.ConfigExplicit); err != nil {
 		return err
 	}
@@ -216,6 +222,13 @@ func prepareRecord(rec launch.Record) error {
 	return launch.EnsureOnboardingComplete(rec.ConfigRoot, rec.ConfigExplicit)
 }
 func (l launcher) selectProfile(harness, id string) (profile.Profile, error) {
+	if harness == "agy" {
+		p := profile.AgyDefault()
+		if id != "" && id != "auto" && id != "default" {
+			return p, fmt.Errorf("Antigravity uses its native host login; select default and sign in with agy")
+		}
+		return p, p.ValidateSubscription("")
+	}
 	dir := filepath.Dir(l.records.Dir)
 	ps, err := profile.Load(dir)
 	if err != nil {
@@ -363,6 +376,9 @@ type profileOutput struct {
 }
 
 func profileStatus(p profile.Profile, ls []core.Limit) string {
+	if p.Harness == "agy" {
+		return "native host login; no profile pooling; quota: agy -p /usage"
+	}
 	if err := p.DefaultConstraint(); err != nil {
 		return "unsupported: " + err.Error()
 	}
