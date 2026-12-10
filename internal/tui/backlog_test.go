@@ -55,3 +55,20 @@ func TestBacklogIsCollapsedSearchableAndOpensWithoutStartingWork(t *testing.T) {
 		})
 	}
 }
+
+func TestBacklogSectionIsReachedByTabAndExpandedByRight(t *testing.T) {
+	m := treeModel()
+	m.board.Backlog = []core.PRBacklog{{URL: "https://github.com/o/app/pull/42", Title: "Retained work"}}
+	m = treeSelect(t, m, "heading:sessions")
+	m = press(t, m, "tab")
+	if got := rowKey(m.rows()[m.cursor]); got != "heading:backlog" {
+		t.Fatalf("tab reached %s", got)
+	}
+	m = press(t, m, "right")
+	for _, r := range m.rows() {
+		if r.backlog != nil {
+			return
+		}
+	}
+	t.Fatal("right did not expose backlog")
+}

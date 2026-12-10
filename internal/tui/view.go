@@ -1368,6 +1368,9 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
  on the tree with its summary for a day after it passed verification; x clears it sooner.
  SESSIONS YOU STARTED groups the sessions no manager runs by repository. enter drills down:
  repo -> missions -> sessions and crew -> session detail -> agent brief, result and trail. esc goes up.
+ OPEN PULL REQUESTS is a folded, cached inventory of authored open PRs, including work whose goal ended.
+ tab reaches it, → expands it, / finds a PR, and enter or o opens GitHub. It shows next actions,
+ observation freshness and this host’s recorded ownership without starting work or adding owner alerts.
  Agents a manager starts report to it: their ym item add reaches the manager's session, not you.
 
    Move
@@ -1375,7 +1378,7 @@ const Help = ` ym runs your work like a company: you hand a goal to a manager, t
    ← →          collapse/parent or expand/first child on any section, repository, chief, goal,
                 mission, session, crew or ask group (▸ folded, ▾ expanded), at any depth;
                 filtering reveals matches without changing folds; Enter opens or drills in
-   tab          next section: needs you, goals, sessions (shift-tab: previous)
+   tab          next section: needs you, goals, sessions, open pull requests (shift-tab: previous)
    [ ]          previous or next repository group, across goals and sessions
    < > or home end
                 top or bottom of the list; in an agent's page, its top or bottom

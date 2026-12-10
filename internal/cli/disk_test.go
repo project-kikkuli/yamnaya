@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -989,11 +990,23 @@ func TestAYmOffTheOwnersStateLeavesARecordOutsideItsRootCompletelyAlone(t *testi
 func TestYmDiskSaysWhetherAServeIsActuallyWatching(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	os.WriteFile(filepath.Join(root, core.RehearsalMark), nil, 0o644)
-	serve := exec.Command("sh", "-c", "sleep 60; true", "ym", "serve")
+	serve := exec.Command("sh", "-c", "printf ready; read -r line", "ym", "serve")
+	ready, err := serve.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := serve.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Close()
 	if err := serve.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { serve.Process.Kill(); serve.Wait() }()
+	if _, err := io.ReadFull(ready, make([]byte, len("ready"))); err != nil {
+		t.Fatal(err)
+	}
 	other := exec.Command("sleep", "60")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)
@@ -1019,6 +1032,12 @@ func TestYmDiskSaysWhetherAServeIsActuallyWatching(t *testing.T) {
 				os.WriteFile(filepath.Join(state, "work-service.json"), []byte(fmt.Sprintf(`{"pid":%d}`, c.pid)), 0o600)
 			}
 			if got := diskWatcherLine(state); !strings.HasPrefix(got, c.want) {
+				procs, err := proc.List()
+				for _, p := range procs {
+					if p.PID == c.pid {
+						t.Logf("fixture process: %+v; read error: %v", p, err)
+					}
+				}
 				t.Fatalf("said %q, want %q", got, c.want)
 			}
 			if _, err := os.Stat(filepath.Join(state, "work-service.lock")); err == nil {

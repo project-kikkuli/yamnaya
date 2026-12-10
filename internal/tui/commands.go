@@ -2,6 +2,7 @@ package tui
 
 // Commands maps each ym command the owner runs to the board key that does the same.
 var Commands = map[string]string{
+	"ym backlog":    "tab",
 	"ym supervisor": "Z", "ym supervisor attach": "Z", "ym supervisor detach": "Z", "ym supervisor context": "Z", "ym supervisor list": "Z", "ym supervisor show": "Z",
 	"ym action list":      "Y",
 	"ym action show":      "Y",
