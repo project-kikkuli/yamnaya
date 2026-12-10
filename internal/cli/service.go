@@ -101,6 +101,12 @@ func serviceCmd() *cobra.Command {
 			if path, loaded, pid := launchdState(); loaded {
 				status["kept"], status["kept_pid"] = path, pid
 			}
+		} else if runtime.GOOS == "linux" {
+			if unit, err := systemdPersistence(cmd.Context(), dir); err != nil {
+				status["persistence_error"] = err.Error()
+			} else if unit != "" {
+				status["kept"] = unit
+			}
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(status)
 	}}, &cobra.Command{Use: "restart", Short: "Restart reconciliation with this shell's credentials and environment", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
@@ -169,6 +175,34 @@ func serviceCmd() *cobra.Command {
 		return serviceRun(cmd.ErrOrStderr())
 	}})
 	return root
+}
+
+func systemdPersistence(ctx context.Context, state string) (string, error) {
+	unit, err := serveUnit(state)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "systemctl", "--user", "show", unit+".timer", "--property=LoadState,ActiveState,UnitFileState")
+	c.Env = os.Environ()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		c.Env = append(c.Env, fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
+	}
+	out, err := c.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("cannot inspect systemd persistence: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	properties := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			properties[key] = value
+		}
+	}
+	if properties["LoadState"] == "loaded" && properties["ActiveState"] == "active" && properties["UnitFileState"] == "enabled" {
+		return unit + ".timer", nil
+	}
+	return "", nil
 }
 
 // unkeepWorkService stops and removes the systemd user units keepWorkService installed.

@@ -701,7 +701,10 @@ func (m Model) settingRows() ([]prow, []pdo) {
 	kept, _ := d.service["kept"].(string)
 	keep := "kept running across logouts and reboots"
 	if kept == "" {
-		keep = "not kept by launchd; enter explicitly keeps it running across logins, as ym service keep does"
+		keep = "not kept running; enter installs persistence, as ym service keep does"
+	}
+	if note, _ := d.service["persistence_error"].(string); note != "" {
+		keep = "persistence unknown: " + oneLine(note)
 	}
 	keepDo := pdo{"enter", "keep it running", func(m Model) (tea.Model, tea.Cmd) {
 		return m, m.runYM("panel:set:keep", "keeping ym serve", "keep", "", "", "service", "keep")
