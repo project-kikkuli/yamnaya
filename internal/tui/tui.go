@@ -84,6 +84,7 @@ type row struct {
 	sectionID                        int
 	verifier, manager                bool
 
+	backlog *core.PRBacklog
 	// node is a goal's manager or a chief.
 	node    *core.Node
 	need    *core.Need
@@ -1251,6 +1252,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k.String() {
 	case "enter":
 		switch {
+		case r.backlog != nil:
+			return m.open(r)
 		case r.item != nil:
 			return m.expand(r.item.Key())
 		case r.need != nil:
@@ -1925,6 +1928,10 @@ func (m Model) do(f func() (string, error)) tea.Cmd {
 
 // open focuses the session behind the row; a session in several processes asks which one.
 func (m Model) open(r row) (tea.Model, tea.Cmd) {
+	if r.backlog != nil {
+		url, open := r.backlog.URL, m.openURL
+		return m, m.do(func() (string, error) { return "opened " + url, open(url) })
+	}
 	key, harness := "", ""
 	switch {
 	case r.session != nil:

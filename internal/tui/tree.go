@@ -315,6 +315,16 @@ func (m Model) unfoldedBoardTree() []treeNode {
 		}
 	}
 	out := []treeNode{heading("needs", strings.TrimSpace(core.QueueHeaderIn(m.shownNeeds(), len(m.board.Later), min(core.QueueWidth, m.width-treeChrome))), needs), heading("goals", "GOALS", groups), heading("sessions", "SESSIONS YOU STARTED", repos)}
+	if len(m.board.Backlog) > 0 {
+		var prs []treeNode
+		for i := range m.board.Backlog {
+			pr := &m.board.Backlog[i]
+			prs = append(prs, treeNode{row: row{key: "backlog:" + pr.URL, backlog: pr}})
+		}
+		section := heading("backlog", fmt.Sprintf("OPEN PULL REQUESTS (%d) · cached, ownership on this host", len(prs)), prs)
+		section.row.initialClosed = true
+		out = append(out, section)
+	}
 	for i := range out {
 		out[i].row.sectionID = i + 1
 	}
@@ -505,6 +515,8 @@ func (m Model) filterTree(ns []treeNode, inherited bool) []treeNode {
 
 func (m Model) treeText(r row) string {
 	switch {
+	case r.backlog != nil:
+		return r.backlog.Title + " " + r.backlog.URL + " " + r.backlog.Summary(m.board.At)
 	case r.header != "":
 		return r.header
 	case r.item != nil && r.need == nil:
@@ -625,6 +637,8 @@ func (m Model) rowPlace(r row) string {
 
 func (m Model) treeRowText(i int, r row, ids map[string]string, labels map[*core.Need]string) string {
 	switch {
+	case r.backlog != nil:
+		return m.mark(i) + oneLine(r.backlog.Title) + "\n" + pal.dim.Render(r.backlog.URL+"\n"+r.backlog.Summary(m.board.At)) + "\n"
 	case r.header != "":
 		return m.mark(i) + pal.bold.Render(r.header) + "\n"
 	case r.later:

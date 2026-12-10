@@ -268,6 +268,7 @@ type Repo struct {
 }
 
 type Board struct {
+	Backlog         []PRBacklog
 	PendingLaunches []PendingLaunch
 	Linear          LinearSnapshot
 	// Org is every manager, chief and goal; Tree arranges them chiefs over managers.
@@ -738,6 +739,10 @@ func (c *Core) Board() (Board, error) {
 	b.Waiting = append(b.Waiting, b.remoteWaiting()...)
 	b.Needs = collapse(b.Needs, b.Org, b)
 	if err := c.queue(&b, b.Org, asks); err != nil {
+		return b, err
+	}
+	b.Backlog, err = c.prBacklog(b.Org)
+	if err != nil {
 		return b, err
 	}
 	if err := c.foldLater(&b); err != nil {

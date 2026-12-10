@@ -195,6 +195,7 @@ func NewRoot() *cobra.Command {
 		linkCmd(with),
 		sessionsCmd(withHosts),
 		boardCmd(with),
+		backlogCmd(with),
 		openCmd(routed),
 		switchCmd(withHosts),
 		newCmd(with),
