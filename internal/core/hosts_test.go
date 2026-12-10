@@ -57,6 +57,34 @@ func TestTheLaunchTargetIsThisHostUntilOneIsChosen(t *testing.T) {
 	}
 }
 
+func TestForgettingAHostClearsOnlyItsLaunchDefault(t *testing.T) {
+	for _, target := range []string{"box", "other", ""} {
+		t.Run(target, func(t *testing.T) {
+			st, err := OpenStore(filepath.Join(t.TempDir(), "ym.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			if err := st.RecordHost("box", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetLaunchTarget(target); err != nil {
+				t.Fatal(err)
+			}
+			if forgotten, err := st.ForgetHost("box"); err != nil || !forgotten {
+				t.Fatalf("forget host = %v, %v", forgotten, err)
+			}
+			want := target
+			if target == "box" {
+				want = ""
+			}
+			if got, err := st.LaunchTarget(); err != nil || got != want {
+				t.Fatalf("next launch target = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func TestAKeptBoardIsReplacedOnlyOnceItIsAMinuteOld(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), "ym.db"))
 	if err != nil {
