@@ -225,7 +225,7 @@ func (l launcher) selectProfile(harness, id string) (profile.Profile, error) {
 	if harness == "agy" {
 		p := profile.AgyDefault()
 		if id != "" && id != "auto" && id != "default" {
-			return p, fmt.Errorf("Antigravity uses its native host login; select default and sign in with agy")
+			return p, fmt.Errorf("antigravity uses its native host login; select default and sign in with agy")
 		}
 		return p, p.ValidateSubscription("")
 	}

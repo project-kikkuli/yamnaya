@@ -74,8 +74,6 @@ while IFS= read -r message; do
 				t.Fatal(err)
 			}
 			waitPrompt(t, w)
-			r.mu.Lock()
-			r.mu.Unlock()
 			st, err := a.Read("managed-1")
 			if err != nil {
 				t.Fatal(err)

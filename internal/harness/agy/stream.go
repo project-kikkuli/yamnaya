@@ -91,7 +91,7 @@ func (r *Runner) Run(ctx context.Context) (runErr error) {
 	}
 	defer lock.Close()
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("Antigravity session already has a controller: %w", err)
+		return fmt.Errorf("antigravity session already has a controller: %w", err)
 	}
 	old, readErr := (&Adapter{Dir: r.Dir}).Read(r.Session)
 	cwd, err := os.Getwd()
@@ -108,7 +108,7 @@ func (r *Runner) Run(ctx context.Context) (runErr error) {
 		}
 		nativeID = old.Conversation
 	} else if readErr == nil && old.Conversation != "" {
-		return errors.New("Antigravity session already exists; resume it explicitly")
+		return errors.New("antigravity session already exists; resume it explicitly")
 	}
 	socketDir, err := os.MkdirTemp("/tmp", "ym-agy-")
 	if err != nil {
@@ -279,14 +279,14 @@ func (r *Runner) observe(e Event) error {
 	}
 	if id != "" {
 		if r.state.Conversation != "" && r.state.Conversation != id {
-			return errors.New("Antigravity changed native conversation identity")
+			return errors.New("antigravity changed native conversation identity")
 		}
 		r.state.Conversation = id
 	}
 	switch e.Event {
 	case "init":
 		if id == "" {
-			return errors.New("Antigravity init has no conversation identity")
+			return errors.New("antigravity init has no conversation identity")
 		}
 		r.state.Status = core.Idle
 		if e.Init.Model != "" {

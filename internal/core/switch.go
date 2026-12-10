@@ -94,7 +94,7 @@ func (c *Core) RelaunchWithProfile(s Live, to, selected string) (string, error) 
 
 func (c *Core) switchable(s Live, to string) error {
 	if s.Harness == "agy" || to == "agy" {
-		return errors.New("Antigravity supports native resume; conversation transfer between harnesses is unavailable")
+		return errors.New("antigravity supports native resume; conversation transfer between harnesses is unavailable")
 	}
 	if to != "claude" && to != "codex" {
 		return fmt.Errorf("--to %q: want claude or codex", to)

@@ -76,6 +76,18 @@ func wireTurn(id string, at time.Time) string {
 `, id, at.Add(-time.Minute).UTC().Format(time.RFC3339Nano), id, at.UTC().Format(time.RFC3339Nano))
 }
 
+func wireShell(t *testing.T) string {
+	t.Helper()
+	found, _ := exec.LookPath("bash")
+	for _, shell := range []string{found, "/opt/homebrew/bin/bash", "/usr/local/bin/bash"} {
+		if shell != "" && exec.Command(shell, "-c", `[[ ${BASH_VERSINFO[0]} -ge 5 ]]`).Run() == nil {
+			return shell
+		}
+	}
+	t.Fatal("native fixture requires Bash 5: macOS system Bash hides its environment from session discovery and has no EPOCHREALTIME")
+	return ""
+}
+
 func newWireWorld(t *testing.T, inherited ...string) *wireWorld {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
@@ -105,10 +117,7 @@ func newWireWorld(t *testing.T, inherited ...string) *wireWorld {
 		os.Unsetenv(profile.EnvKey("claude"))
 		t.Setenv("HOME", state)
 	}
-	shell, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatal(err)
-	}
+	shell := wireShell(t)
 	for _, name := range []string{"claude", "codex"} {
 		if err := os.WriteFile(filepath.Join(bins, name), []byte(strings.Replace(wireClaude, "WIRE_BASH", shell, 1)), 0o700); err != nil {
 			t.Fatal(err)

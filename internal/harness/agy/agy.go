@@ -104,7 +104,7 @@ func (a *Adapter) Conversation(id string) (string, error) {
 		return "", err
 	}
 	if st.Conversation == "" {
-		return "", fmt.Errorf("Antigravity native conversation identity is not confirmed")
+		return "", fmt.Errorf("antigravity native conversation identity is not confirmed")
 	}
 	return filepath.Join(a.Dir, id+".json"), nil
 }
@@ -132,7 +132,7 @@ func (a *Adapter) Message(s core.Session, text string, owner bool) error {
 		return err
 	}
 	if st.PID != s.PID || st.Socket == "" {
-		return fmt.Errorf("Antigravity session process changed")
+		return fmt.Errorf("antigravity session process changed")
 	}
 	conn, err := net.DialTimeout("unix", st.Socket, 2*time.Second)
 	if err != nil {
@@ -151,7 +151,7 @@ func (a *Adapter) Message(s core.Session, text string, owner bool) error {
 		return fmt.Errorf("%w: %s", core.ErrSubmissionUncertain, receipt.Error)
 	}
 	if !receipt.Accepted {
-		return fmt.Errorf("Antigravity rejected submission: %s", receipt.Error)
+		return fmt.Errorf("antigravity rejected submission: %s", receipt.Error)
 	}
 	return nil
 }
