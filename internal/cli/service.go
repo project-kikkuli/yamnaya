@@ -123,15 +123,16 @@ func serviceCmd() *cobra.Command {
 			return fmt.Errorf("another service start or restart is active")
 		}
 		old := serveLockHolder(dir)
+		oldRun := serviceRunID(dir, old)
 		if err = os.WriteFile(filepath.Join(dir, "work-service-stop"), []byte(fmt.Sprint(time.Now().UnixNano())), 0600); err != nil {
 			return err
 		}
-		successor, err := awaitServeStop(cmd.Context(), dir, old, 40*time.Second)
+		successor, err := awaitServeStop(cmd.Context(), dir, old, oldRun, 40*time.Second)
 		if err != nil {
 			return err
 		}
 		if successor != 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "ym serve restarted as pid %d, a serve that was waiting for the lock; it keeps its own environment, not this shell's. Native agents continue independently.\n", successor)
+			fmt.Fprintf(cmd.OutOrStdout(), "ym serve restarted as pid %d, a successor that took over or re-executed; it keeps its own environment, not this shell's. Native agents continue independently.\n", successor)
 			return nil
 		}
 		if err = startWorkService(); err != nil {
@@ -310,9 +311,9 @@ func serveUnit(state string) (string, error) {
 	return "ym-serve-" + hex.EncodeToString(sum[:4]), nil
 }
 
-// awaitServeStop waits until the serve whose pid is old stops: the lock is free, or another serve took it over and wrote its pid,
-// which it returns.
-func awaitServeStop(ctx context.Context, dir string, old int, wait time.Duration) (successor int, err error) {
+// awaitServeStop returns when the lock is free or its holder changes process or execution identity.
+// A successor keeps its own environment, including when exec preserves its pid.
+func awaitServeStop(ctx context.Context, dir string, old int, oldRun string, wait time.Duration) (successor int, err error) {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -322,8 +323,13 @@ func awaitServeStop(ctx context.Context, dir string, old int, wait time.Duration
 		if err != nil || free {
 			return 0, err
 		}
-		if now := serveLockHolder(dir); old > 0 && now > 0 && now != old {
-			return now, nil
+		if now := serveLockHolder(dir); old > 0 && now > 0 {
+			if now != old {
+				return now, nil
+			}
+			if run := serviceRunID(dir, now); run != "" && run != oldRun {
+				return now, nil
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -340,4 +346,16 @@ func serveLockHolder(dir string) int {
 	raw, _ := os.ReadFile(filepath.Join(dir, "work-service.lock"))
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
 	return pid
+}
+
+func serviceRunID(dir string, pid int) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "work-service.json"))
+	var beat struct {
+		PID   int    `json:"pid"`
+		RunID string `json:"run_id"`
+	}
+	if err != nil || json.Unmarshal(raw, &beat) != nil || beat.PID != pid {
+		return ""
+	}
+	return beat.RunID
 }

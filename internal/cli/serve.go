@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
 	"github.com/project-kikkuli/yamnaya/internal/intake"
@@ -97,6 +98,10 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			_, err = lock.WriteAt([]byte(strconv.Itoa(os.Getpid())), 0)
 		}
 		if err != nil {
+			return err
+		}
+		runID := uuid.NewString()
+		if err := writeHeartbeat(dir, runID, nil, time.Now()); err != nil {
 			return err
 		}
 		e.core.Log = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }
@@ -201,7 +206,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 			if abandoned(dir) {
 				return endAbandoned(e.core, dir, cmd.ErrOrStderr())
 			}
-			if writeErr := writeHeartbeat(dir, err, time.Time{}); writeErr != nil {
+			if writeErr := writeHeartbeat(dir, runID, err, time.Time{}); writeErr != nil {
 				return writeErr
 			}
 			return err
@@ -243,7 +248,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 				if abandoned(dir) {
 					return endAbandoned(e.core, dir, cmd.ErrOrStderr())
 				}
-				if writeErr := writeHeartbeat(dir, err, busy); writeErr != nil {
+				if writeErr := writeHeartbeat(dir, runID, err, busy); writeErr != nil {
 					return writeErr
 				}
 				if err != nil {
@@ -263,7 +268,7 @@ func serveCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Co
 					return endAbandoned(e.core, dir, cmd.ErrOrStderr())
 				}
 				if !busy.IsZero() {
-					if writeErr := writeHeartbeat(dir, lastErr, busy); writeErr != nil {
+					if writeErr := writeHeartbeat(dir, runID, lastErr, busy); writeErr != nil {
 						return writeErr
 					}
 				}
@@ -452,8 +457,8 @@ type errSweep struct{ err error }
 func (e errSweep) Error() string { return e.err.Error() }
 
 // writeHeartbeat records that this serve is alive with its last pass's error, and since when a pass still running has run.
-func writeHeartbeat(dir string, err error, busy time.Time) error {
-	beat := map[string]any{"pid": os.Getpid(), "at": time.Now().UTC(), "error": ""}
+func writeHeartbeat(dir, runID string, err error, busy time.Time) error {
+	beat := map[string]any{"pid": os.Getpid(), "run_id": runID, "at": time.Now().UTC(), "error": ""}
 	if err != nil {
 		beat["error"] = err.Error()
 	}
