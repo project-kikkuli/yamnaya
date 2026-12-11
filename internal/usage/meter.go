@@ -83,9 +83,10 @@ func New(stateDir string) *Meter {
 	if ps, err := profile.Load(stateDir); err == nil {
 		for _, p := range ps {
 			if p.ID == "default" {
-				if p.Harness == claudeName {
+				switch p.Harness {
+				case claudeName:
 					claude = p.Root
-				} else {
+				case codexName:
 					codex = p.Root
 				}
 			}
@@ -284,9 +285,10 @@ func (m *Meter) scan(now time.Time, incremental bool) (Stats, error) {
 		}
 		for i := range ps {
 			if ps[i].ID == "default" {
-				if ps[i].Harness == claudeName {
+				switch ps[i].Harness {
+				case claudeName:
 					ps[i].Root = m.ClaudeDir
-				} else {
+				case codexName:
 					ps[i].Root = m.CodexHome
 				}
 			}
@@ -294,6 +296,9 @@ func (m *Meter) scan(now time.Time, incremental bool) (Stats, error) {
 	}
 	var srcs []source
 	for _, p := range ps {
+		if p.Harness != claudeName && p.Harness != codexName {
+			continue
+		}
 		if m.inventories == nil {
 			m.inventories = map[string]*sourceInventory{}
 		}

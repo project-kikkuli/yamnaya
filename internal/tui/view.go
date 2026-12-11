@@ -645,6 +645,9 @@ func memberDoing(now time.Time, c core.Member) string {
 // spend is what the sessions cost at API prices, subagents and child threads included, or "" until usage is read.
 // A session started by another in the list counts only through it.
 func (m Model) spend(sessions ...core.Live) string {
+	if label := nativeUsage(sessions); label != "" {
+		return label
+	}
 	f := m.board.Fleet
 	if !f.Ready || len(sessions) == 0 {
 		return ""
@@ -676,6 +679,13 @@ func (m Model) spend(sessions ...core.Live) string {
 
 // missionSpend is a mission's spend; a repo's is its missions' sum.
 func (m Model) missionSpend(ps ...core.Project) string {
+	var sessions []core.Live
+	for _, p := range ps {
+		sessions = append(sessions, p.Sessions...)
+	}
+	if label := nativeUsage(sessions); label != "" {
+		return label
+	}
 	if !m.board.Fleet.Ready {
 		return ""
 	}
@@ -691,6 +701,9 @@ func (m Model) missionSpend(ps ...core.Project) string {
 
 // memberSpend is one crew member's own spend: a Claude subagent's transcript, or a Codex child thread with its own children.
 func (m Model) memberSpend(s core.Live, c core.Member) string {
+	if s.Harness == "agy" {
+		return "native usage: agy -p /usage"
+	}
 	f := m.board.Fleet
 	if !f.Ready {
 		return ""
@@ -1637,4 +1650,22 @@ func (m Model) whySections() []treeNode {
 
 func indentLines(text, pad string) string {
 	return pad + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n"+pad)
+}
+
+func nativeUsage(sessions []core.Live) string {
+	agy, other := false, false
+	for _, s := range sessions {
+		if s.Harness == "agy" {
+			agy = true
+		} else {
+			other = true
+		}
+	}
+	if !agy {
+		return ""
+	}
+	if other {
+		return "usage incomplete"
+	}
+	return "native usage: agy -p /usage"
 }

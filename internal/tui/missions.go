@@ -248,6 +248,9 @@ func (m Model) vibeCell(p core.Project, w int) string {
 
 // dollars is a mission's spend without its limit shares, or "" until usage is read.
 func (m Model) dollars(p core.Project) string {
+	if label := nativeUsage(p.Sessions); label != "" {
+		return label
+	}
 	if !m.board.Fleet.Ready {
 		return ""
 	}

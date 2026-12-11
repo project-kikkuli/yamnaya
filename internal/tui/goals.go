@@ -157,7 +157,22 @@ func nodeStats(n core.Node) core.Stats {
 			out.Progress, out.ProgressAt = st.Progress, st.ProgressAt
 		}
 	}
+	if nodeHasNativeUsage(n) {
+		out.Spend = nil
+	}
 	return out
+}
+
+func nodeHasNativeUsage(n core.Node) bool {
+	if n.Manager.Harness == "agy" {
+		return true
+	}
+	for _, child := range n.Children {
+		if nodeHasNativeUsage(child) {
+			return true
+		}
+	}
+	return false
 }
 
 // statCells are a goal or chief row's numbers: its vibe always, then as many as fit in room of agents running and idle, pull
