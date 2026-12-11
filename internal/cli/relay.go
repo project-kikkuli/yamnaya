@@ -115,9 +115,10 @@ func snapshotReport(dir string) *core.RelayUsage {
 
 // relayHosts carries relays between this host and every host ym remote reached that is due a round trip.
 func relayHosts(ctx context.Context, c *core.Core) error {
+	authorityErr := checkPoolAuthority(c)
 	hosts, err := c.Store.KnownHosts()
 	if err != nil || len(hosts) == 0 {
-		return err
+		return errors.Join(err, authorityErr)
 	}
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
@@ -125,14 +126,14 @@ func relayHosts(ctx context.Context, c *core.Core) error {
 	}
 	due := relayBackoff.due(names, time.Now())
 	if len(due) == 0 {
-		return nil
+		return authorityErr
 	}
 	r := newRemoteHosts(due, 0, nil)
 	r.ctx = ctx
 	r.synced = func(host string, err error) { relayBackoff.note(host, err, time.Now()) }
 	c.SawPool = pools.saw
 	err = c.SyncRelays(due, r)
-	return errors.Join(err, pushes.check(c, due), pools.check(c, due))
+	return errors.Join(authorityErr, err, pushes.check(c, due), pools.check(c, due))
 }
 
 const (

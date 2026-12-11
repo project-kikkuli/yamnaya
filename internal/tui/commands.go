@@ -18,6 +18,7 @@ var Commands = map[string]string{
 	"ym mcp logout":       "F",
 	"ym mcp manage":       "F",
 	"ym mcp remove":       "F",
+	"ym profiles pool":    "B",
 	"ym profiles":         "B",
 	"ym profiles add":     "B",
 	"ym profiles login":   "B",

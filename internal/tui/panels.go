@@ -354,6 +354,17 @@ func (m Model) handOver(host, back string, args ...string) (tea.Model, tea.Cmd) 
 
 func (m Model) profileRows() ([]prow, []pdo) {
 	var rows []prow
+	if m.core != nil && m.core.StateDir != "" {
+		if a, err := profile.ReadPoolAuthority(m.core.StateDir); err != nil {
+			rows = append(rows, prow{text: "pool authority: " + err.Error()})
+		} else if a != nil {
+			role := "access-only follower"
+			if a.Authority {
+				role = "refresh authority"
+			}
+			rows = append(rows, prow{text: "subscription pool: " + a.Host + " · " + role})
+		}
+	}
 	add := pdo{"a", "add a login", func(m Model) (tea.Model, tea.Cmd) { return m.addProfile() }}
 	if t := m.pn.target; t != nil {
 		ref := t.ref

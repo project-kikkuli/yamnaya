@@ -54,6 +54,12 @@ func refreshPool(dir string, now time.Time) ([]string, error) {
 }
 
 func refreshLogins(dir string, codexWithin, claudeWithin time.Duration, now time.Time) ([]string, error) {
+	if a, err := profile.ReadPoolAuthority(dir); err != nil || a != nil {
+		if err != nil {
+			return nil, err
+		}
+		return profile.RefreshAuthorityPool(dir, codexWithin, claudeWithin, now, &http.Client{Timeout: 20 * time.Second})
+	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	codex, codexErr := profile.RefreshCodex(dir, codexWithin, now, client)
 	claude, claudeErr := profile.RefreshClaude(dir, claudeWithin, now, client)
@@ -76,6 +82,9 @@ func (p *poolPush) saw(host, digest string) {
 // check runs on the owner's host only, the one no other host carries; hosts that run another ym build get the pool once they run
 // this one, as only it takes a pool.
 func (p *poolPush) check(c *core.Core, hosts []string) error {
+	if a, err := profile.ReadPoolAuthority(c.StateDir); err != nil || (a != nil && a.Authority) {
+		return err
+	}
 	self, err := c.Store.RelaySelf()
 	if err != nil || self.Courier != "" {
 		return err
@@ -191,6 +200,9 @@ func seedPool(host string) error {
 		return err
 	}
 	dir := filepath.Dir(path)
+	if a, err := profile.ReadPoolAuthority(dir); err != nil || (a != nil && a.Authority) {
+		return err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -235,5 +247,5 @@ func poolCmds(with func(runFunc) func(*cobra.Command, []string) error) []*cobra.
 	})}
 	refresh.Flags().DurationVar(&codexWithin, "codex-within", codexRefreshWithin, "refresh Codex logins whose access token ends within this long")
 	refresh.Flags().DurationVar(&claudeWithin, "claude-within", claudeRefreshWithin, "refresh Claude logins whose access token ends within this long")
-	return []*cobra.Command{accept, refresh}
+	return []*cobra.Command{accept, refresh, poolAuthorityCmd(with)}
 }

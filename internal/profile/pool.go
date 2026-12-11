@@ -235,6 +235,11 @@ func BuildBundle(dir, home string) (Bundle, error) {
 		return Bundle{}, err
 	}
 	b := Bundle{Logins: loginPool(ps), Rules: rules}
+	if a, err := ReadPoolAuthority(dir); err != nil {
+		return Bundle{}, err
+	} else if a != nil {
+		b.Logins = nil
+	}
 	if b.Logins == nil {
 		b.Logins = []PooledLogin{}
 	}
@@ -260,6 +265,14 @@ func PoolDigest(dir string) string {
 
 // Apply makes this host's pushed logins and rules files those of b, then records b's digest.
 func Apply(dir, home string, b Bundle) error {
+	if a, err := ReadPoolAuthority(dir); err != nil {
+		return err
+	} else if a != nil {
+		if err := applyPoolRules(home, b.Rules); err != nil {
+			return err
+		}
+		return Write(digestPath(dir), []byte(b.Digest+"\n"))
+	}
 	for _, l := range b.Logins {
 		if (l.Harness != "claude" && l.Harness != "codex") || !validID.MatchString(l.ID) || l.ID == "default" {
 			return fmt.Errorf("pooled login %s/%s is not a profile", l.Harness, l.ID)
@@ -323,7 +336,17 @@ func Apply(dir, home string, b Bundle) error {
 	if err := applyDefaults(dir, b); err != nil {
 		return err
 	}
-	for _, f := range b.Rules {
+	if err := applyPoolRules(home, b.Rules); err != nil {
+		return err
+	}
+	return Write(digestPath(dir), []byte(b.Digest+"\n"))
+}
+
+func applyPoolRules(home string, rules []RulesFile) error {
+	for _, f := range rules {
+		if !filepath.IsLocal(f.Path) {
+			return fmt.Errorf("rules file %q is not under home", f.Path)
+		}
 		if err := Write(filepath.Join(home, f.Path), f.Content); err != nil {
 			return err
 		}
@@ -331,7 +354,7 @@ func Apply(dir, home string, b Bundle) error {
 			return err
 		}
 	}
-	return Write(digestPath(dir), []byte(b.Digest+"\n"))
+	return nil
 }
 
 // applyDefaults keeps each harness's default login on the account it holds while the pool carries that account, refreshing its
