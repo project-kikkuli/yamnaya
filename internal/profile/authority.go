@@ -105,9 +105,17 @@ func activatePoolAuthority(dir, host string, accounts map[string]string) (*PoolA
 		return nil, err
 	}
 	for _, p := range ps {
-		if account := Identity(p); account != "" && accounts[p.Harness] == account {
-			a.Bindings = append(a.Bindings, PoolBinding{p.Harness, p.ID, account})
+		if p.Harness != "claude" && p.Harness != "codex" {
+			continue
 		}
+		account := Identity(p)
+		if account == "" {
+			continue
+		}
+		if accounts[p.Harness] != account {
+			return nil, fmt.Errorf("%s/%s existing account is not enrolled; authority activation is incomplete", p.Harness, p.ID)
+		}
+		a.Bindings = append(a.Bindings, PoolBinding{p.Harness, p.ID, account})
 	}
 	if _, err := exportAuthority(dir, a); err != nil {
 		return nil, err

@@ -279,3 +279,17 @@ func TestAuthorityRefreshesItsIndependentGrantAndFeedsAnOfflineOwnersWorker(t *t
 		t.Fatal("worker did not receive only refreshed access")
 	}
 }
+
+func TestAuthorityActivationCannotDisableAnUnenrolledExistingHarness(t *testing.T) {
+	dir := isolated(t)
+	noKeychain(t)
+	codexLogin(t, os.Getenv("CODEX_HOME"), "person", "person@example.com", "access-copy", time.Now().Add(time.Hour))
+	private := authorityProfile(dir, "claude")
+	claudeLogin(t, private.Root, filepath.Join(private.Root, ".claude.json"), "person", "independent-grant", time.Now().Add(time.Hour))
+	if _, err := ActivatePoolAuthority(dir, "three", map[string]string{"claude": "claude/person/org-person"}); err == nil {
+		t.Fatal("activated Claude-only authority while existing Codex profile loses legacy updates")
+	}
+	if a, _ := ReadPoolAuthority(dir); a != nil {
+		t.Fatal("partial authority activation persisted")
+	}
+}

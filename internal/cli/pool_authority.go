@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,9 +59,11 @@ func fetchAuthorityPool(host string) (profile.AuthorityPool, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sshBin(), append(sshArgs(host, "-o", "BatchMode=yes"), remoteCommand([]string{"profiles", "pool", "export"}))...)
 	cmd.WaitDelay = time.Second
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
 	raw, err := cmd.Output()
 	if err != nil {
-		return b, fmt.Errorf("read account pool from %s: %w", host, err)
+		return b, fmt.Errorf("read account pool from %s: %w", host, sshErr(err, errb.Bytes()))
 	}
 	if err = json.Unmarshal(raw, &b); err != nil {
 		return b, fmt.Errorf("invalid account pool response from %s", host)
