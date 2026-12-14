@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
+func launchQueueCmd(with, routed func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{Use: "launch", Short: "Inspect queued launches and recover blocked requests"}
 	var asJSON bool
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: with(func(e *env, cmd *cobra.Command, _ []string) error {
@@ -41,7 +41,7 @@ func launchQueueCmd(with func(runFunc) func(*cobra.Command, []string) error) *co
 		return nil
 	})}
 	var host string
-	move := &cobra.Command{Use: "move <id> --host <host>", Short: "Start a queued or blocked request on another host instead, keeping its assignment and manager", Args: cobra.ExactArgs(1), RunE: with(func(e *env, cmd *cobra.Command, args []string) error {
+	move := &cobra.Command{Use: "move <id> --host <host>", Short: "Start a queued or blocked request on another host instead, keeping its assignment and manager", Args: cobra.ExactArgs(1), RunE: routed(func(e *env, cmd *cobra.Command, args []string) error {
 		to, err := e.core.Store.RouteHost(host)
 		if err != nil {
 			return err
