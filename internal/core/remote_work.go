@@ -247,9 +247,9 @@ func (c *Core) launchForeign(w RemoteAssignment) error {
 	}
 
 	if err := c.CheckLaunch(*current.Launch); err != nil {
-		return err
+		return errors.Join(err, c.holdForeign(current, err))
 	}
-	if _, err = c.Store.db.Exec(`UPDATE ym_remote_work SET state='starting' WHERE id=? AND state='approved'`, w.Assignment.ID); err != nil {
+	if _, err = c.Store.db.Exec(`UPDATE ym_remote_work SET state='starting',reason='' WHERE id=? AND state='approved'`, w.Assignment.ID); err != nil {
 		return err
 	}
 	n := *current.Launch
@@ -261,7 +261,7 @@ func (c *Core) launchForeign(w RemoteAssignment) error {
 	st, err := c.Launches.Start(n)
 	if errors.Is(err, ErrLaunchDeferred) {
 		_, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET state='approved' WHERE id=? AND state='starting'`, w.Assignment.ID)
-		return errors.Join(err, saveErr)
+		return errors.Join(err, saveErr, c.holdForeign(current, err))
 	}
 	if err != nil {
 		if _, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET state='failed' WHERE id=?`, w.Assignment.ID); saveErr != nil {
@@ -279,6 +279,22 @@ func (c *Core) launchForeign(w RemoteAssignment) error {
 	}
 	_, err = c.Store.db.Exec(`UPDATE ym_remote_work SET state=CASE WHEN state='starting' THEN 'launched' ELSE state END WHERE id=?`, w.Assignment.ID)
 	return err
+}
+
+// holdForeign records why another host's launch waits here, so ym launch list shows it and the log names it once.
+func (c *Core) holdForeign(w RemoteAssignment, err error) error {
+	var deferred *LaunchDeferred
+	if !errors.As(err, &deferred) {
+		return nil
+	}
+	res, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET reason=? WHERE id=? AND reason!=?`, deferred.Reason, w.Assignment.ID, deferred.Reason)
+	if saveErr != nil {
+		return saveErr
+	}
+	if changed, _ := res.RowsAffected(); changed > 0 {
+		c.logLaunch(fmt.Sprintf("launch queue: %s from %s waits for capacity: %s", launchLabel(PendingLaunch{ID: w.Assignment.ID, Launch: *w.Launch}), w.Origin, deferred.Reason))
+	}
+	return nil
 }
 
 func (c *Core) settleForeign(id, worker string) error {

@@ -16,6 +16,11 @@ func launchQueueCmd(with, routed func(runFunc) func(*cobra.Command, []string) er
 		if err != nil {
 			return err
 		}
+		remote, err := e.core.RemoteLaunchWaits()
+		if err != nil {
+			return err
+		}
+		pending = append(pending, remote...)
 		if asJSON {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(pending)
 		}

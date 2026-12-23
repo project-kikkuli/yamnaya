@@ -779,8 +779,11 @@ func (n *hostNet) StartWork(from, host string, w RemoteAssignment) error {
 	if n.down[host] {
 		return ErrUnreachable
 	}
-	_, err := n.hosts[host].core.ServeSync(RelaySync{From: from, As: host, Start: &w})
-	return err
+	reply, err := n.hosts[host].core.ServeSync(RelaySync{From: from, As: host, Start: &w})
+	if reply.StartError == "" {
+		return err
+	}
+	return StartRefusal(reply.StartError, reply.StartFinal)
 }
 
 func (n *hostNet) AuthorizeWork(origin, id string, run func(RemoteAssignment) error) error {

@@ -135,7 +135,13 @@ func (c *Core) AuthorizeWork(id string, run func(RemoteAssignment) error) error 
 		return err
 	}
 	if w.Launch == nil || g.Ended() || a.State != "outstanding" || a.Report != 0 || a.Generation != w.Assignment.Generation {
-		return ErrWorkRevoked
+		if state == "started" {
+			return ErrWorkRevoked
+		}
+		if _, err = tx.Exec(`UPDATE ym_work_dispatches SET state='revoked',reason='' WHERE id=?`, id); err != nil {
+			return err
+		}
+		return errors.Join(ErrWorkRevoked, tx.Commit())
 	}
 	if state == "started" {
 		return nil
@@ -143,15 +149,20 @@ func (c *Core) AuthorizeWork(id string, run func(RemoteAssignment) error) error 
 	if _, err = tx.Exec(`UPDATE ym_work_dispatches SET state='dispatching' WHERE id=?`, id); err != nil {
 		return err
 	}
+	label := launchLabel(PendingLaunch{ID: id, Launch: *w.Launch})
 	var dispatchErr error
 	if w.Host == self {
 		dispatchErr = c.launchAtOrigin(tx, w)
 	} else {
 		dispatchErr = run(w)
 	}
-	state = "started"
+	state, reason := "started", ""
+	var deferred *LaunchDeferred
 	if dispatchErr != nil {
 		state = "pending"
+		if errors.As(dispatchErr, &deferred) {
+			reason = deferred.Reason
+		}
 		if errors.Is(dispatchErr, ErrFinal) {
 			state = "failed"
 			if _, err = assignmentReportIn(tx, a, "launch permanently refused: "+dispatchErr.Error(), c.now()); err != nil {
@@ -166,10 +177,17 @@ func (c *Core) AuthorizeWork(id string, run func(RemoteAssignment) error) error 
 			}
 		}
 	}
-	if _, err = tx.Exec(`UPDATE ym_work_dispatches SET state=?,body=? WHERE id=?`, state, jsonOf(w), id); err != nil {
+	var prior string
+	if err = tx.QueryRow(`SELECT reason FROM ym_work_dispatches WHERE id=?`, id).Scan(&prior); err != nil {
 		return err
 	}
-	return errors.Join(dispatchErr, tx.Commit())
+	if _, err = tx.Exec(`UPDATE ym_work_dispatches SET state=?,body=?,reason=? WHERE id=?`, state, jsonOf(w), reason, id); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil && reason != "" && reason != prior {
+		c.logLaunch(fmt.Sprintf("launch queue: %s waits for capacity on %s: %s", label, w.Host, reason))
+	}
+	return errors.Join(dispatchErr, err)
 }
 
 func (c *Core) launchAtOrigin(tx *sql.Tx, w RemoteAssignment) error {
@@ -277,19 +295,27 @@ func (c *Core) dispatchOwn(hosts []string, courier WorkCourier) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, w := range pending {
 		if w.Host != self && !slices.Contains(hosts, w.Host) {
 			continue
 		}
-		if err = c.AuthorizeWork(w.Assignment.ID, func(work RemoteAssignment) error { return courier.StartWork(self, work.Host, work) }); err != nil && !errors.Is(err, ErrWorkRevoked) && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrLaunchDeferred) {
-			return err
+		if err = c.AuthorizeWork(w.Assignment.ID, func(work RemoteAssignment) error { return courier.StartWork(self, work.Host, work) }); dispatchFailed(err) {
+			errs = append(errs, fmt.Errorf("launch %s on %s: %w", w.Assignment.ID, w.Host, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// dispatchFailed is a dispatch error the owner should hear of, as against one a later cycle settles: revoked work, an unreachable
+// host, or a launch waiting for capacity.
+func dispatchFailed(err error) bool {
+	return err != nil && !errors.Is(err, ErrWorkRevoked) && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrLaunchDeferred)
 }
 
 func (c *Core) dispatchCarried(origin string, pending []RemoteAssignment, hosts []string, courier WorkCourier) error {
 	self := c.SelfName()
+	var errs []error
 	for _, w := range pending {
 		if w.Origin != origin || w.Host != c.SelfName() && !slices.Contains(hosts, w.Host) {
 			continue
@@ -300,11 +326,11 @@ func (c *Core) dispatchCarried(origin string, pending []RemoteAssignment, hosts 
 			}
 			return courier.StartWork(self, work.Host, work)
 		})
-		if err != nil && !errors.Is(err, ErrWorkRevoked) && !errors.Is(err, ErrUnreachable) && !errors.Is(err, ErrLaunchDeferred) {
-			return err
+		if dispatchFailed(err) {
+			errs = append(errs, fmt.Errorf("launch %s on %s: %w", w.Assignment.ID, w.Host, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (c *Core) StartWork(w RemoteAssignment) error {
@@ -406,4 +432,47 @@ func (c *Core) cancelOwnedWork(w RemoteAssignment) error {
 		return fmt.Errorf("cancel revoked assignment %s: %w", w.Assignment.ID, err)
 	}
 	return nil
+}
+
+// RemoteLaunchWaits are the launches that cross hosts and have not started: this host's own, waiting to start on another host,
+// and other hosts', waiting to start here. Reason names the other host and why the launch waits, when it is known.
+func (c *Core) RemoteLaunchWaits() ([]PendingLaunch, error) {
+	var out []PendingLaunch
+	for _, q := range []struct{ query, direction string }{
+		{`SELECT id,body,reason FROM ym_work_dispatches WHERE state IN ('pending','dispatching') ORDER BY rowid`, "on"},
+		{`SELECT id,body,reason FROM ym_remote_work WHERE state IN ('approved','starting') ORDER BY rowid`, "from"},
+	} {
+		rows, err := c.Store.db.Query(q.query)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, body, reason string
+			var w RemoteAssignment
+			if err = rows.Scan(&id, &body, &reason); err == nil {
+				err = json.Unmarshal([]byte(body), &w)
+			}
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if w.Launch == nil {
+				continue
+			}
+			other := w.Host
+			if q.direction == "from" {
+				other = w.Origin
+			}
+			if reason == "" {
+				reason = "not yet started"
+			}
+			out = append(out, PendingLaunch{ID: id, State: "pending", Reason: q.direction + " " + other + ": " + reason, Launch: *w.Launch})
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

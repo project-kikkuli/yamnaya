@@ -23,13 +23,7 @@ func workAuthorizeCmd(with func(runFunc) func(*cobra.Command, []string) error) *
 			if err := json.NewDecoder(cmd.InOrStdin()).Decode(&result); err != nil {
 				return err
 			}
-			if result.Error != "" {
-				if result.Final {
-					return core.Final(errors.New(result.Error))
-				}
-				return errors.New(result.Error)
-			}
-			return nil
+			return result.Err()
 		})
 		result := core.WorkPermit{}
 		if err != nil {
@@ -45,13 +39,7 @@ func (r *remoteHosts) StartWork(from, host string, w core.RemoteAssignment) erro
 	if err != nil {
 		return err
 	}
-	if reply.StartError != "" {
-		if reply.StartFinal {
-			return core.Final(errors.New(reply.StartError))
-		}
-		return errors.New(reply.StartError)
-	}
-	return nil
+	return core.StartRefusal(reply.StartError, reply.StartFinal)
 }
 
 func (r *remoteHosts) AuthorizeWork(origin, id string, run func(core.RemoteAssignment) error) error {
@@ -100,7 +88,7 @@ func (r *remoteHosts) AuthorizeWork(origin, id string, run func(core.RemoteAssig
 		return core.ErrWorkRevoked
 	}
 	if permit.Error != "" {
-		runErr = errors.Join(runErr, errors.New(permit.Error))
+		runErr = errors.Join(runErr, permit.Err())
 	}
 	if waitErr != nil {
 		return errors.Join(runErr, sshErr(waitErr, stderr.Bytes()))

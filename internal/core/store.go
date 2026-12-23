@@ -318,6 +318,10 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate doc pages: %w", err)
 	}
+	if err := addColumns(db, `ym_work_dispatches reason TEXT NOT NULL DEFAULT ''`, `ym_remote_work reason TEXT NOT NULL DEFAULT ''`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate launch waits: %w", err)
+	}
 	if err := addColumns(db, `ym_items run_on TEXT NOT NULL DEFAULT ''`, `ym_items run_script TEXT NOT NULL DEFAULT ''`, `ym_items run_block TEXT NOT NULL DEFAULT ''`, `ym_items approved_at TEXT`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate item runs: %w", err)
