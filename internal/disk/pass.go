@@ -88,8 +88,9 @@ type Env struct {
 	Commands func() ([]proc.Proc, error)
 	// Mapped are the files live processes map into memory, each with what maps it.
 	Mapped func() (Holds, error)
-	// Named is which live work references any of terms, "" when none does; nil says none does.
-	Named func(ctx context.Context, terms []string) string
+	// Named searches live work once for every term in all, returning which live work references any of one thing's terms, "" when
+	// none does; nil says none does.
+	Named func(ctx context.Context, all []string) func(terms []string) string
 }
 
 // Machine fills an Env's unset readers from the real machine.

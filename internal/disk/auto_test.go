@@ -108,7 +108,8 @@ func TestAndroidDevicesGoOnlyWhenNoProcessUsesThemAndNoLiveWorkReferencesThem(t 
 			kept: "in use: a process works in"},
 		{name: "live work references a snapshot", age: old, ref: "warm_start", device: true, snapshot: true,
 			kept: "referenced: live session k1 (042d083b) names warm_start in its prompt"},
-		{name: "live work references the device's directory", age: time.Hour, ref: "DEV", device: true, snapshot: true, kept: "referenced: "},
+		{name: "live work references the device's directory", age: time.Hour, ref: "DEV", device: true, snapshot: true,
+			kept: "referenced: live session k1 (042d083b) names DEV in its prompt"},
 		{name: "its snapshot is hard-linked elsewhere", age: time.Hour, linked: true, device: true, snapshot: true, kept: "used within"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -152,12 +153,14 @@ func TestAndroidDevicesGoOnlyWhenNoProcessUsesThemAndNoLiveWorkReferencesThem(t 
 				Commands: func() ([]proc.Proc, error) {
 					return []proc.Proc{{PID: 7, Args: []string{"zsh"}}, {PID: 41, Args: c.args}}, nil
 				},
-				Named: func(_ context.Context, terms []string) string {
+				Named: func(_ context.Context, all []string) func([]string) string {
 					want := strings.ReplaceAll(c.ref, "DEV", dev)
-					if c.ref != "" && slices.Contains(terms, want) {
-						return "live session k1 (042d083b) names " + want + " in its prompt"
+					return func(terms []string) string {
+						if c.ref != "" && slices.Contains(all, want) && slices.Contains(terms, want) {
+							return "live session k1 (042d083b) names " + want + " in its prompt"
+						}
+						return ""
 					}
-					return ""
 				}}
 			r := androidAVDs(context.Background(), e)
 			if r.Err != nil {
@@ -179,6 +182,41 @@ func TestAndroidDevicesGoOnlyWhenNoProcessUsesThemAndNoLiveWorkReferencesThem(t 
 				t.Fatalf("freed nothing: %+v", r)
 			}
 		})
+	}
+}
+
+func TestOneSearchOfLiveWorkAnswersForEveryDevice(t *testing.T) {
+	home := t.TempDir()
+	avds := filepath.Join(home, ".android", "avd")
+	for _, n := range []string{"phone", "tablet"} {
+		os.MkdirAll(filepath.Join(avds, n+".avd", "snapshots", n+"_boot"), 0o755)
+		os.WriteFile(filepath.Join(avds, n+".avd", "snapshots", n+"_boot", "ram.bin"), []byte("x"), 0o644)
+	}
+	t.Setenv("ANDROID_AVD_HOME", "")
+	t.Setenv("ANDROID_USER_HOME", "")
+	var searches [][]string
+	e := Env{Home: home, Now: time.Now,
+		Holders:  func() (Holds, error) { return nil, nil },
+		Mapped:   func() (Holds, error) { return nil, nil },
+		Commands: func() ([]proc.Proc, error) { return nil, nil },
+		Named: func(_ context.Context, all []string) func([]string) string {
+			searches = append(searches, all)
+			return func(terms []string) string {
+				if slices.Contains(terms, "tablet_boot") {
+					return "live session k1 (s1) has worktree /wt, whose emu.sh references it"
+				}
+				return ""
+			}
+		}}
+	r := androidAVDs(context.Background(), e)
+	if len(searches) != 1 || !slices.Contains(searches[0], "phone_boot") || !slices.Contains(searches[0], "tablet_boot") {
+		t.Fatalf("searches %q, want one covering both devices' snapshots", searches)
+	}
+	if _, err := os.Stat(filepath.Join(avds, "tablet.avd", "snapshots", "tablet_boot")); err != nil {
+		t.Fatalf("removed the referenced device's snapshot: %+v", r.Items)
+	}
+	if _, err := os.Stat(filepath.Join(avds, "phone.avd", "snapshots", "phone_boot")); err == nil {
+		t.Fatalf("kept the unreferenced device's snapshot: %+v", r.Items)
 	}
 }
 

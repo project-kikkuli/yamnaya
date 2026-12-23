@@ -3,8 +3,10 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/project-kikkuli/yamnaya/internal/proc"
@@ -138,13 +140,46 @@ type world struct {
 	gui    *fakeHost
 }
 
-func newWorld(t *testing.T) *world {
+// freshStore is the file of a store OpenStore just created, built once: creating the schema costs most of a short test.
+var freshStore = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "ym-fresh-store-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "ym.db")
+	st, err := OpenStore(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+// openFreshStore opens a copy of a freshly created store in t's temp dir.
+func openFreshStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenStore(filepath.Join(t.TempDir(), "ym.db"))
+	raw, err := freshStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ym.db")
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := OpenStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	st := openFreshStore(t)
 	w := &world{
 		claude: &fakeHarness{name: "claude", sessions: map[int]Session{}},
 		codex:  &fakeHarness{name: "codex", sessions: map[int]Session{}},

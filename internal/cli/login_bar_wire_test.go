@@ -876,13 +876,14 @@ func TestWireTheFooterIsAStopAndClaudeIsLeftToContinue(t *testing.T) {
 		})
 		t.Run("nowhere to go, then past its reset", func(t *testing.T) {
 			w := newWireWorld(t)
+			reset := w.clock.Add(2 * time.Hour).Local()
 			w.exhaust(t, w.work, w.other)
 			w.row(t, w.def, -1, 50, w.clock.Add(24*time.Hour))
-			w.screen(t, w.def, footer, "idle")
+			w.screen(t, w.def, strings.Replace(footer, "resets 3am", "resets "+reset.Format("3pm"), 1), "idle")
 			w.land(t)
 			w.pass(t, time.Minute)
 			bar := w.bar(t, w.def)
-			if !bar.Known || bar.Until.Hour() != 3 || bar.Until.Before(*w.clock) {
+			if !bar.Known || bar.Until.Local().Hour() != reset.Hour() || bar.Until.Before(*w.clock) {
 				t.Fatalf("bar %+v", bar)
 			}
 			if row := w.rowText(t); !strings.Contains(row, "no usable login, resets ") {

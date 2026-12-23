@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -135,15 +136,43 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	}
 	var r Report
 	cutoff := e.Now().Add(-AvdIdle)
+	var devs []avd
+	var all []string
 	for _, d := range entries {
 		name, ok := strings.CutSuffix(d.Name(), ".avd")
-		if !ok || !d.IsDir() || ctx.Err() != nil {
+		if !ok || !d.IsDir() {
 			continue
 		}
-		dir := filepath.Join(home, d.Name())
-		snaps, _ := os.ReadDir(filepath.Join(dir, "snapshots"))
-		if why := avdInUse(ctx, e, name, dir, snaps, held, procs); why != "" {
-			r.Items = append(r.Items, Item{Path: dir, Kept: why})
+		v := avd{name: name, dir: filepath.Join(home, d.Name())}
+		v.snaps, _ = os.ReadDir(filepath.Join(v.dir, "snapshots"))
+		v.dirs = []string{v.dir}
+		if real, err := filepath.EvalSymlinks(v.dir); err == nil && real != v.dir {
+			v.dirs = append(v.dirs, real)
+		}
+		v.terms = append(slices.Clone(v.dirs), name)
+		for _, s := range v.snaps {
+			v.terms = append(v.terms, s.Name())
+		}
+		if v.kept = avdInUse(name, v.dirs, held, procs); v.kept == "" {
+			all = append(all, v.terms...)
+		}
+		devs = append(devs, v)
+	}
+	if len(all) > 0 && e.Named != nil {
+		ask := e.Named(ctx, all)
+		for i := range devs {
+			if why := ask(devs[i].terms); devs[i].kept == "" && why != "" {
+				devs[i].kept = "referenced: " + why
+			}
+		}
+	}
+	for _, v := range devs {
+		name, dir, snaps := v.name, v.dir, v.snaps
+		if ctx.Err() != nil {
+			continue
+		}
+		if v.kept != "" {
+			r.Items = append(r.Items, Item{Path: dir, Kept: v.kept})
 			continue
 		}
 		if unchangedSince(dir, cutoff) {
@@ -190,30 +219,26 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	return r
 }
 
-// avdInUse is why a device and its snapshots stay, "" when nothing uses them: a process naming the device to an emulator, a process
-// holding open, mapping or naming a file under its directory, or live work referencing its name, directory or a snapshot's name.
-func avdInUse(ctx context.Context, e Env, name, dir string, snaps []os.DirEntry, held Holds, procs []proc.Proc) string {
+// avd is one virtual device: its directory as listed and resolved, its snapshots, the terms live work would reference it by, and
+// why it stays.
+type avd struct {
+	name, dir string
+	dirs      []string
+	snaps     []os.DirEntry
+	terms     []string
+	kept      string
+}
+
+// avdInUse is why a process keeps a device and its snapshots, "" when none does: one naming the device to an emulator, or holding
+// open, mapping or naming a file under any of dirs.
+func avdInUse(name string, dirs []string, held Holds, procs []proc.Proc) string {
 	if why := avdRunning(name, procs); why != "" {
 		return "in use: " + why
-	}
-	dirs := []string{dir}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
-		dirs = append(dirs, real)
 	}
 	for _, d := range dirs {
 		if hold, ok := held.Under(d); ok {
 			return "in use: " + hold.Why
 		}
-	}
-	if e.Named == nil {
-		return ""
-	}
-	terms := append(dirs, name)
-	for _, s := range snaps {
-		terms = append(terms, s.Name())
-	}
-	if why := e.Named(ctx, terms); why != "" {
-		return "referenced: " + why
 	}
 	return ""
 }
