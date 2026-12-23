@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ func TestALaunchWaitingForCapacityOnOneHostWaitsVisiblyWithoutHoldingBackOthers(
 				}
 				waits := func(w *orgWorld) []string {
 					t.Helper()
-					got, err := w.core.RemoteLaunchWaits()
+					got, err := w.core.Store.RemoteLaunchWaits()
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -95,10 +96,47 @@ func TestALaunchWaitingForCapacityOnOneHostWaitsVisiblyWithoutHoldingBackOthers(
 				if got := waits(f.a); len(got) != 0 {
 					t.Fatalf("origin still lists %q once %s", got, end)
 				}
-				if end == "capacity returns" {
-					if got := waits(f.net.hosts[full]); len(got) != 0 {
-						t.Fatalf("%s still lists %q once %s", full, got, end)
+				for _, host := range []string{"b", "c"} {
+					if got := waits(f.net.hosts[host]); len(got) != 0 {
+						t.Fatalf("%s still lists %q once %s", host, got, end)
 					}
+				}
+			})
+		}
+	}
+}
+
+func TestALaunchThatFailsToStartOnOneHostDoesNotHoldBackOthers(t *testing.T) {
+	for _, broken := range []string{"b", "c"} {
+		for _, driver := range []string{"origin", "courier"} {
+			t.Run("broken "+broken+"/"+driver, func(t *testing.T) {
+				f, repos := twoDestinationFleet(t)
+				f.net.hosts["a"] = f.a
+				_, m := f.a.goal(t, "work", "/repo/app")
+				healthy := map[string]string{"b": "c", "c": "b"}[broken]
+				f.net.hosts[broken].core.LaunchAdmission = func(NewLaunch) error { return errors.New("repository checkout is corrupt") }
+				for _, host := range []string{"b", "c"} {
+					if _, err := f.a.core.StartNew(NewLaunch{Parent: m.Session, Repo: repos[host], Prompt: "work on " + host, Session: "worker-" + host, Source: "work-" + host}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				pending, err := f.a.core.Store.pendingLaunches()
+				if err != nil || len(pending) != 2 {
+					t.Fatalf("pending launches %+v, %v", pending, err)
+				}
+				if driver == "origin" {
+					err = f.a.core.dispatchOwn([]string{"b", "c"}, f.net)
+				} else {
+					err = f.b.core.dispatchCarried("a", pending, []string{"a", "c"}, f.net)
+				}
+				if err == nil || !strings.Contains(err.Error(), "repository checkout is corrupt") {
+					t.Fatalf("dispatch error %v, want the failure on %s", err, broken)
+				}
+				if starts := f.net.hosts[healthy].launches.starts; len(starts) != 1 || starts[0].Session != "worker-"+healthy {
+					t.Fatalf("%s started %+v behind the launch failing on %s", healthy, starts, broken)
+				}
+				if starts := f.net.hosts[broken].launches.starts; len(starts) != 0 {
+					t.Fatalf("%s started %+v", broken, starts)
 				}
 			})
 		}

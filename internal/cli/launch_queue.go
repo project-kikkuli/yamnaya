@@ -16,7 +16,7 @@ func launchQueueCmd(with, routed func(runFunc) func(*cobra.Command, []string) er
 		if err != nil {
 			return err
 		}
-		remote, err := e.core.RemoteLaunchWaits()
+		remote, err := e.core.Store.RemoteLaunchWaits()
 		if err != nil {
 			return err
 		}

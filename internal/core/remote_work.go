@@ -247,7 +247,10 @@ func (c *Core) launchForeign(w RemoteAssignment) error {
 	}
 
 	if err := c.CheckLaunch(*current.Launch); err != nil {
-		return errors.Join(err, c.holdForeign(current, err))
+		if holdErr := c.holdForeign(current, err); holdErr != nil {
+			return holdErr
+		}
+		return err
 	}
 	if _, err = c.Store.db.Exec(`UPDATE ym_remote_work SET state='starting',reason='' WHERE id=? AND state='approved'`, w.Assignment.ID); err != nil {
 		return err
@@ -260,8 +263,13 @@ func (c *Core) launchForeign(w RemoteAssignment) error {
 	}
 	st, err := c.Launches.Start(n)
 	if errors.Is(err, ErrLaunchDeferred) {
-		_, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET state='approved' WHERE id=? AND state='starting'`, w.Assignment.ID)
-		return errors.Join(err, saveErr, c.holdForeign(current, err))
+		if _, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET state='approved' WHERE id=? AND state='starting'`, w.Assignment.ID); saveErr != nil {
+			return fmt.Errorf("return deferred launch %s to approved: %w", w.Assignment.ID, saveErr)
+		}
+		if holdErr := c.holdForeign(current, err); holdErr != nil {
+			return holdErr
+		}
+		return err
 	}
 	if err != nil {
 		if _, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET state='failed' WHERE id=?`, w.Assignment.ID); saveErr != nil {
@@ -289,7 +297,7 @@ func (c *Core) holdForeign(w RemoteAssignment, err error) error {
 	}
 	res, saveErr := c.Store.db.Exec(`UPDATE ym_remote_work SET reason=? WHERE id=? AND reason!=?`, deferred.Reason, w.Assignment.ID, deferred.Reason)
 	if saveErr != nil {
-		return saveErr
+		return fmt.Errorf("record why launch %s waits: %w", w.Assignment.ID, saveErr)
 	}
 	if changed, _ := res.RowsAffected(); changed > 0 {
 		c.logLaunch(fmt.Sprintf("launch queue: %s from %s waits for capacity: %s", launchLabel(PendingLaunch{ID: w.Assignment.ID, Launch: *w.Launch}), w.Origin, deferred.Reason))

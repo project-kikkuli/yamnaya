@@ -141,6 +141,11 @@ func (c *Core) AuthorizeWork(id string, run func(RemoteAssignment) error) error 
 		if _, err = tx.Exec(`UPDATE ym_work_dispatches SET state='revoked',reason='' WHERE id=?`, id); err != nil {
 			return err
 		}
+		if w.Host != self {
+			if err = workMessageIn(tx, w.Host, WorkMessage{Op: "revoke", Work: w}, c.now()); err != nil {
+				return err
+			}
+		}
 		return errors.Join(ErrWorkRevoked, tx.Commit())
 	}
 	if state == "started" {
@@ -436,13 +441,13 @@ func (c *Core) cancelOwnedWork(w RemoteAssignment) error {
 
 // RemoteLaunchWaits are the launches that cross hosts and have not started: this host's own, waiting to start on another host,
 // and other hosts', waiting to start here. Reason names the other host and why the launch waits, when it is known.
-func (c *Core) RemoteLaunchWaits() ([]PendingLaunch, error) {
+func (s *Store) RemoteLaunchWaits() ([]PendingLaunch, error) {
 	var out []PendingLaunch
 	for _, q := range []struct{ query, direction string }{
 		{`SELECT id,body,reason FROM ym_work_dispatches WHERE state IN ('pending','dispatching') ORDER BY rowid`, "on"},
 		{`SELECT id,body,reason FROM ym_remote_work WHERE state IN ('approved','starting') ORDER BY rowid`, "from"},
 	} {
-		rows, err := c.Store.db.Query(q.query)
+		rows, err := s.db.Query(q.query)
 		if err != nil {
 			return nil, err
 		}

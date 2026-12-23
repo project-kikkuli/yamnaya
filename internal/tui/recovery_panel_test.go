@@ -144,6 +144,20 @@ func TestYInspectsPreservedLaunchAndRetriesOnlyAfterConfirmation(t *testing.T) {
 	}
 }
 
+func TestYShowsAnotherHostsLaunchWaitingForCapacityHere(t *testing.T) {
+	m, _, sw := panelBoard(t)
+	m.core.LaunchAdmission = func(core.NewLaunch) error { return &core.LaunchDeferred{Reason: "filesystem 7% free"} }
+	w := core.RemoteAssignment{Origin: "far", Host: m.core.SelfName(), Goal: "remote", Worker: "far-worker", Assignment: core.Assignment{ID: "far-assignment", Generation: 1}, Launch: &core.NewLaunch{Session: "far-worker", Prompt: "work from far"}}
+	if err := m.core.StartWork(w); !errors.Is(err, core.ErrLaunchDeferred) {
+		t.Fatalf("start %v, want a capacity deferral", err)
+	}
+	m = recoveryPress(t, m, "Y")
+	m = toPanelRow(t, m, "launch far-assignment  pending  from far: filesystem 7% free")
+	if len(sw.started) != 0 {
+		t.Fatalf("started %+v while full", sw.started)
+	}
+}
+
 func TestYRoutesInspectionAndRetryToTheSourceHost(t *testing.T) {
 	m, _, _ := panelBoard(t)
 	local := blockedPanelAction(t, m.core)

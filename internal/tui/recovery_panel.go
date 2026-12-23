@@ -38,6 +38,11 @@ func (d *settingsData) loadRecovery(st *core.Store, hosts []string) {
 		var actionsErr, launchesErr error
 		d.actions[""], actionsErr = st.Activations()
 		d.launches[""], launchesErr = st.PendingLaunches()
+		if launchesErr == nil {
+			var remote []core.PendingLaunch
+			remote, launchesErr = st.RemoteLaunchWaits()
+			d.launches[""] = append(d.launches[""], remote...)
+		}
 		if actionsErr != nil {
 			d.recoveryErrors[""] = actionsErr.Error()
 		}
