@@ -27,6 +27,7 @@ func TestLiveWorkReferencesADeviceThroughItsRecordWorktreeOrTheDirectoriesItName
 		goal     string
 		unread   bool
 		canceled bool
+		only     []string
 		want     string
 	}{
 		{name: "its prompt names a snapshot", rec: func(home, wt string) launch.Record {
@@ -46,6 +47,14 @@ func TestLiveWorkReferencesADeviceThroughItsRecordWorktreeOrTheDirectoriesItName
 			return launch.Record{Key: "k1", Session: "s1", Worktree: launch.Worktree{Path: wt}}
 		}, files: map[string]string{"wt/tools/emu.sh": "avd_name=${AVD:-demo_device}\n"}, track: []string{"tools/emu.sh"},
 			want: "whose tools/emu.sh references it"},
+		{name: "a tracked file names a snapshot only inside a longer name", rec: func(home, wt string) launch.Record {
+			return launch.Record{Key: "k1", Worktree: launch.Worktree{Path: wt}}
+		}, files: map[string]string{"wt/boot.sh": "snap=/avd/demo_device.avd/snapshots/x\n"}, track: []string{"boot.sh"},
+			only: []string{"demo_device"}, want: "whose boot.sh references it"},
+		{name: "a tracked file naming it cannot be read whole", rec: func(home, wt string) launch.Record {
+			return launch.Record{Key: "k1", Worktree: launch.Worktree{Path: wt}}
+		}, files: map[string]string{"wt/big.txt": "demo_device\n" + strings.Repeat("x", refFileBytes)}, track: []string{"big.txt"},
+			want: "whose big.txt names it but could not be read"},
 		{name: "only an untracked file in its worktree names it", rec: func(home, wt string) launch.Record {
 			return launch.Record{Key: "k1", Worktree: launch.Worktree{Path: wt}}
 		}, files: map[string]string{"wt/a.txt": "x\n", "wt/notes.txt": "demo_device\n"}, track: []string{"a.txt"}},
@@ -106,7 +115,11 @@ func TestLiveWorkReferencesADeviceThroughItsRecordWorktreeOrTheDirectoriesItName
 			}
 			defer cancel()
 			goals := func(s string) bool { return s == c.goal }
-			got := liveRefs(records, goals, home, filepath.Join(home, ".local", "state", "yamnaya"))(ctx, terms)(terms)
+			asked := terms
+			if c.only != nil {
+				asked = c.only
+			}
+			got := liveRefs(records, goals, home, filepath.Join(home, ".local", "state", "yamnaya"))(ctx, terms)(asked)
 			got = strings.ReplaceAll(got, home, "HOME")
 			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 				t.Fatalf("reference %q, want %q", got, c.want)
@@ -120,14 +133,17 @@ func TestOneWorktreeSearchAnswersEachDeviceWithItsOwnReference(t *testing.T) {
 	wt := filepath.Join(home, "wt")
 	os.MkdirAll(wt, 0o755)
 	os.WriteFile(filepath.Join(wt, "phone.sh"), []byte("avd=demo_phone\n"), 0o644)
-	os.WriteFile(filepath.Join(wt, "tablet.sh"), []byte("avd=demo_tablet\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "tablet.sh"), []byte("avd=demo_tablet_2\n"), 0o644)
 	git(t, wt, "init", "-q")
 	git(t, wt, "add", "phone.sh", "tablet.sh")
 	records := func() ([]launch.Record, error) {
 		return []launch.Record{{Key: "k1", Worktree: launch.Worktree{Path: wt}}}, nil
 	}
-	ask := liveRefs(records, nil, home, "")(context.Background(), []string{"demo_phone", "demo_tablet", "demo_watch"})
-	for device, want := range map[string]string{"demo_phone": "whose phone.sh references it", "demo_tablet": "whose tablet.sh references it", "demo_watch": ""} {
+	ask := liveRefs(records, nil, home, "")(context.Background(), []string{"demo_phone", "demo_tablet", "demo_watch", "demo_tablet_2", "tablet_2"})
+	for device, want := range map[string]string{
+		"demo_phone": "whose phone.sh references it", "demo_tablet": "whose tablet.sh references it", "demo_watch": "",
+		"tablet_2": "whose tablet.sh references it",
+	} {
 		if got := ask([]string{device}); want == "" && got != "" || !strings.Contains(got, want) {
 			t.Errorf("%s: reference %q, want %q", device, got, want)
 		}

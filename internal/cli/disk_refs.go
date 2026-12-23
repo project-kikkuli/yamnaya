@@ -110,13 +110,14 @@ func refExcluded(home, state string, p string) bool {
 	return strings.HasPrefix(top, ".claude") || strings.HasPrefix(top, ".codex") || top == ".gemini" || top == ".agents"
 }
 
-// worktreeRefs are the terms files git tracks in wt name, from one git grep, each with the first file naming it; nothing when wt is
-// gone, and a reference to everything when git grep cannot finish.
+// worktreeRefs are the terms files git tracks in wt name, each with the first file naming it: one git grep lists the files naming
+// any term, and each is read to see which terms it names, as one match can hide another inside it. Nothing when wt is gone; a
+// reference to everything when git grep cannot finish or a listed file cannot be read within the size bounds.
 func worktreeRefs(ctx context.Context, who, wt string, terms []string) []ref {
 	if fi, err := os.Stat(wt); err != nil || !fi.IsDir() {
 		return nil
 	}
-	argv := []string{"-C", wt, "grep", "-I", "-o", "-z", "-F", "--no-color"}
+	argv := []string{"-C", wt, "grep", "-I", "-l", "-z", "-F", "--no-color"}
 	for _, t := range terms {
 		argv = append(argv, "-e", t)
 	}
@@ -131,10 +132,25 @@ func worktreeRefs(ctx context.Context, who, wt string, terms []string) []ref {
 		return []ref{{"", fmt.Sprintf("%s has worktree %s, which git grep could not search: %v", who, wt, err)}}
 	}
 	var refs []ref
-	for _, line := range strings.Split(string(out), "\n") {
-		file, match, ok := strings.Cut(line, "\x00")
-		if ok && !slices.ContainsFunc(refs, func(r ref) bool { return r.term == match }) {
-			refs = append(refs, ref{match, fmt.Sprintf("%s has worktree %s, whose %s references it", who, wt, file)})
+	read := 0
+	for _, file := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		path := filepath.Join(wt, file)
+		fi, err := os.Stat(path)
+		if err == nil && (fi.Size() > refFileBytes || read+int(fi.Size()) > refDirBytes) {
+			err = fmt.Errorf("past the %d KiB a file or %d MiB a worktree read", refFileBytes>>10, refDirBytes>>20)
+		}
+		var b []byte
+		if err == nil {
+			b, err = os.ReadFile(path)
+		}
+		if err != nil {
+			return append(refs, ref{"", fmt.Sprintf("%s has worktree %s, whose %s names it but could not be read: %v", who, wt, file, err)})
+		}
+		read += len(b)
+		for _, t := range terms {
+			if bytes.Contains(b, []byte(t)) && !slices.ContainsFunc(refs, func(r ref) bool { return r.term == t }) {
+				refs = append(refs, ref{t, fmt.Sprintf("%s has worktree %s, whose %s references it", who, wt, file)})
+			}
 		}
 	}
 	return refs
