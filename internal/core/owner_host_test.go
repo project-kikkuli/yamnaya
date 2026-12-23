@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOnlyTheHostTheOwnerSitsAtRaisesTheirNotifications(t *testing.T) {
@@ -80,17 +81,19 @@ func TestOnlyTheHostTheOwnerSitsAtRaisesTheirNotifications(t *testing.T) {
 
 func TestEachHostLearnsTheBuildOfEveryHostItTradesRelaysWith(t *testing.T) {
 	f := newFleet(t)
+	made := map[string]time.Time{"a": time.Unix(1_800_000_000, 0), "b": time.Unix(1_800_003_600, 0)}
 	for name, w := range map[string]*orgWorld{"a": f.a, "b": f.b, "c": f.c} {
 		w.core.Version = func() string { return "build-" + name }
+		w.core.Built = func() time.Time { return made[name] }
 	}
 	f.sync(t)
 	versions, err := f.a.core.Store.HostVersions()
-	if err != nil || versions["b"].Version != "build-b" || versions["c"].Version != "build-c" {
-		t.Errorf("a heard builds %+v (%v), want b's and c's", versions, err)
+	if err != nil || versions["b"].Version != "build-b" || !versions["b"].Built.Equal(made["b"]) || versions["c"].Version != "build-c" || !versions["c"].Built.IsZero() {
+		t.Errorf("a heard builds %+v (%v), want b's with its commit time and c's with none", versions, err)
 	}
 	theirs, err := f.b.core.Store.HostVersions()
-	if err != nil || theirs["a"].Version != "build-a" {
-		t.Errorf("b heard builds %+v (%v), want a's", theirs, err)
+	if err != nil || theirs["a"].Version != "build-a" || !theirs["a"].Built.Equal(made["a"]) {
+		t.Errorf("b heard builds %+v (%v), want a's with its commit time", theirs, err)
 	}
 }
 

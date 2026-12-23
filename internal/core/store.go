@@ -318,7 +318,7 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate doc pages: %w", err)
 	}
-	if err := addColumns(db, `ym_work_dispatches reason TEXT NOT NULL DEFAULT ''`, `ym_remote_work reason TEXT NOT NULL DEFAULT ''`); err != nil {
+	if err := addColumns(db, `ym_work_dispatches reason TEXT NOT NULL DEFAULT ''`, `ym_remote_work reason TEXT NOT NULL DEFAULT ''`, `ym_host_versions built INTEGER NOT NULL DEFAULT 0`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate launch waits: %w", err)
 	}

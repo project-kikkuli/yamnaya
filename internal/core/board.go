@@ -89,6 +89,8 @@ type Core struct {
 	OwnReport func() *RelayUsage
 	// Version names the ym build this host runs, which each relay round trip tells the other host; nil tells none.
 	Version func() string
+	// Built is when the commit of this host's build was made, which each relay round trip tells too; nil or zero tells none.
+	Built func() time.Time
 	// PoolDigest names the account pool this host last took, which each relay reply reports; SawPool hears another host's.
 	PoolDigest func() string
 	SawPool    func(host, digest string)

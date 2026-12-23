@@ -41,7 +41,7 @@ func TestOwnerHostPushesPoolOnlyToCurrentHostsReportingAnother(t *testing.T) {
 			if runs == "mine" {
 				runs = sourceVersion()
 			}
-			if err := st.SeeVersion("box", runs, time.Now()); err != nil {
+			if err := st.SeeVersion("box", runs, time.Time{}, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			var mu sync.Mutex

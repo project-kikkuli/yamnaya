@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS ym_host_versions (
 	seen INTEGER NOT NULL DEFAULT 0,
 	pushed INTEGER NOT NULL DEFAULT 0,
 	pushed_version TEXT NOT NULL DEFAULT '',
-	push_error TEXT NOT NULL DEFAULT ''
+	push_error TEXT NOT NULL DEFAULT '',
+	built INTEGER NOT NULL DEFAULT 0
 );
 `
 
@@ -88,16 +89,22 @@ func (c *Core) ownerSetHere() bool {
 // HostVersion is the ym another host runs as this one last heard, and how the last push of this host's ym there went.
 type HostVersion struct {
 	Host, Version string
+	// Built is when the commit of the host's build was made, zero when its build does not say.
+	Built         time.Time
 	Seen          time.Time
 	Pushed        time.Time
 	PushedVersion string
 	PushError     string
 }
 
-// SeeVersion records that host runs ym version, as a relay round trip with it said.
-func (s *Store) SeeVersion(host, version string, at time.Time) error {
-	_, err := s.db.Exec(`INSERT INTO ym_host_versions (host, version, seen) VALUES (?, ?, ?)
-		ON CONFLICT(host) DO UPDATE SET version = excluded.version, seen = excluded.seen`, host, version, at.UnixNano())
+// SeeVersion records that host runs ym version, built from a commit made at built, as a relay round trip with it said.
+func (s *Store) SeeVersion(host, version string, built, at time.Time) error {
+	var b int64
+	if !built.IsZero() {
+		b = built.Unix()
+	}
+	_, err := s.db.Exec(`INSERT INTO ym_host_versions (host, version, built, seen) VALUES (?, ?, ?, ?)
+		ON CONFLICT(host) DO UPDATE SET version = excluded.version, built = excluded.built, seen = excluded.seen`, host, version, b, at.UnixNano())
 	return err
 }
 
@@ -115,7 +122,7 @@ func (s *Store) NotePush(host, version string, at time.Time, failed error) error
 
 // HostVersions are the versions of ym the hosts this one trades relays with run, by host.
 func (s *Store) HostVersions() (map[string]HostVersion, error) {
-	rows, err := s.db.Query(`SELECT host, version, seen, pushed, pushed_version, push_error FROM ym_host_versions`)
+	rows, err := s.db.Query(`SELECT host, version, built, seen, pushed, pushed_version, push_error FROM ym_host_versions`)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +130,12 @@ func (s *Store) HostVersions() (map[string]HostVersion, error) {
 	out := map[string]HostVersion{}
 	for rows.Next() {
 		var v HostVersion
-		var seen, pushed int64
-		if err := rows.Scan(&v.Host, &v.Version, &seen, &pushed, &v.PushedVersion, &v.PushError); err != nil {
+		var built, seen, pushed int64
+		if err := rows.Scan(&v.Host, &v.Version, &built, &seen, &pushed, &v.PushedVersion, &v.PushError); err != nil {
 			return nil, err
+		}
+		if built > 0 {
+			v.Built = time.Unix(built, 0)
 		}
 		if seen > 0 {
 			v.Seen = time.Unix(0, seen)

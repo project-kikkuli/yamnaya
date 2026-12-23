@@ -113,6 +113,9 @@ func printVersions(c *core.Core, w io.Writer) error {
 		case runs == mine:
 			runs += ", same as here"
 		}
+		if !v.Built.IsZero() {
+			runs += ", from a commit of " + v.Built.UTC().Format(time.RFC3339)
+		}
 		line := fmt.Sprintf("%s runs ym %s (this host %s)", h, runs, mine)
 		if !v.Seen.IsZero() {
 			line += "; heard " + v.Seen.Local().Format(time.DateTime)

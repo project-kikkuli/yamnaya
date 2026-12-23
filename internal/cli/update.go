@@ -124,7 +124,7 @@ func buildYm(run goRunner, out io.Writer, src, bin string) error {
 			dirty = "-dirty"
 		}
 	}
-	return run(out, "-C", src, "build", "-ldflags="+buildinfo.Ldflags(commit+dirty), "-o", bin, "./cmd/ym")
+	return run(out, "-C", src, "build", "-ldflags="+buildinfo.Ldflags(commit+dirty, buildinfo.CommitTime(src, commit)), "-o", bin, "./cmd/ym")
 }
 
 func updateCmd(run goRunner, self func() (string, error), restart restarter) *cobra.Command {

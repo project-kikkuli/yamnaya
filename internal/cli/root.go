@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/project-kikkuli/yamnaya/internal/buildinfo"
 	"github.com/project-kikkuli/yamnaya/internal/core"
 	"github.com/project-kikkuli/yamnaya/internal/gh"
 	"github.com/project-kikkuli/yamnaya/internal/harness/agy"
@@ -70,6 +71,7 @@ func Wire(path string) (*core.Core, error) {
 		StateDir:        filepath.Dir(path),
 		Notify:          ownerNotify(st, hostDesktop),
 		Version:         sourceVersion,
+		Built:           buildinfo.Time,
 		PoolDigest:      func() string { return profile.PoolDigest(filepath.Dir(path)) },
 		RunSelf:         runSelf,
 		Slots:           slot.Machine,

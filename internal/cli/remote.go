@@ -404,7 +404,7 @@ func buildSource(gobin, dir, goos, goarch string) ([]byte, error) {
 		}
 	}
 	bin := filepath.Join(work, "ym")
-	if _, err := run("build", "-trimpath", "-ldflags="+buildinfo.Ldflags(buildinfo.Commit()), "-o", bin, "./cmd/ym"); err != nil {
+	if _, err := run("build", "-trimpath", "-ldflags="+buildinfo.Ldflags(buildinfo.Commit(), buildinfo.Time()), "-o", bin, "./cmd/ym"); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(bin)

@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/project-kikkuli/yamnaya"
 )
@@ -118,10 +120,14 @@ func matches(want, tree map[string]string) bool {
 	return true
 }
 
-// Ldflags is the -ldflags value that stamps c as Commit, or "" for no commit.
-func Ldflags(c string) string {
+// Ldflags is the -ldflags value that stamps c as Commit and at as Time, or "" for no commit.
+func Ldflags(c string, at time.Time) string {
 	if c == "" {
 		return ""
 	}
-	return "-X github.com/project-kikkuli/yamnaya/internal/buildinfo.commit=" + c
+	flags := "-X github.com/project-kikkuli/yamnaya/internal/buildinfo.commit=" + c
+	if !at.IsZero() {
+		flags += " -X github.com/project-kikkuli/yamnaya/internal/buildinfo.committed=" + strconv.FormatInt(at.Unix(), 10)
+	}
+	return flags
 }

@@ -127,8 +127,9 @@ type RelaySync struct {
 	Usage *RelayUsage `json:"usage,omitempty"`
 	// Reports are the other hosts' reports the caller holds, by the name it holds each under.
 	Reports map[string]RelayUsage `json:"reports,omitempty"`
-	// Version names the caller's ym build.
+	// Version names the caller's ym build; Built is when its commit was made, in Unix seconds.
 	Version string `json:"version,omitempty"`
+	Built   int64  `json:"built,omitempty"`
 }
 
 // RelayReply is what the called host still has to carry, by its own seq.
@@ -144,8 +145,9 @@ type RelayReply struct {
 	ItemSnapshots map[string]ItemSnapshot `json:"item_snapshots,omitempty"`
 	// Reports are the other hosts' reports this host holds, by the name it holds each under.
 	Reports map[string]RelayUsage `json:"reports,omitempty"`
-	// Version names the called host's ym build.
+	// Version names the called host's ym build; Built is when its commit was made, in Unix seconds.
 	Version string `json:"version,omitempty"`
+	Built   int64  `json:"built,omitempty"`
 	// PoolDigest names the account pool the called host last took from the owner's host.
 	PoolDigest string `json:"pool_digest,omitempty"`
 }
@@ -567,7 +569,7 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 		if err := c.Store.setRelaySelf(RelaySelf{Name: req.As, Courier: courier, Peers: req.Peers, At: c.now()}); err != nil {
 			return RelayReply{}, err
 		}
-		if err := c.Store.SeeVersion(req.From, req.Version, c.now()); err != nil {
+		if err := c.Store.SeeVersion(req.From, req.Version, unixTime(req.Built), c.now()); err != nil {
 			return RelayReply{}, err
 		}
 	}
@@ -620,7 +622,7 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 	if c.PoolDigest != nil {
 		pool = c.PoolDigest()
 	}
-	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports, Version: c.version(), PoolDigest: pool}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
+	return RelayReply{Entries: out, Refused: refused, Done: done, Launches: launches, ItemSnapshots: snapshots, Reports: reports, Version: c.version(), Built: c.built(), PoolDigest: pool}, errors.Join(recvErr, err, launchErr, snapshotErr, reportErr)
 }
 
 // SyncRelays carries relays between this host and each host it reaches: what is due there goes out, what that host holds comes back
@@ -677,7 +679,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err != nil {
 			return err
 		}
-		reply, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: mine, Ack: []int64{}, ItemSnapshots: snapshots, Usage: usage, Reports: reports, Version: c.version()})
+		reply, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: mine, Ack: []int64{}, ItemSnapshots: snapshots, Usage: usage, Reports: reports, Version: c.version(), Built: c.built()})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("relay %s: %w", h, err))
 			continue
@@ -685,7 +687,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err := c.keepItemSnapshots(h, reply.ItemSnapshots); err != nil {
 			return err
 		}
-		if err := c.Store.SeeVersion(h, reply.Version, c.now()); err != nil {
+		if err := c.Store.SeeVersion(h, reply.Version, unixTime(reply.Built), c.now()); err != nil {
 			return err
 		}
 		if c.SawPool != nil {
@@ -738,7 +740,7 @@ func (c *Core) SyncRelays(hosts []string, cr Courier) error {
 		if err != nil {
 			return err
 		}
-		if _, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: []Relay{}, Ack: ack, Refused: failed, Done: done, ItemSnapshots: snapshots, Version: c.version()}); err != nil {
+		if _, err := cr.Sync(h, RelaySync{From: self, As: h, Peers: peers, Entries: []Relay{}, Ack: ack, Refused: failed, Done: done, ItemSnapshots: snapshots, Version: c.version(), Built: c.built()}); err != nil {
 			errs = append(errs, fmt.Errorf("relay %s: %w", h, err))
 		}
 	}
@@ -750,6 +752,20 @@ func (c *Core) version() string {
 		return ""
 	}
 	return c.Version()
+}
+
+func (c *Core) built() int64 {
+	if c.Built == nil || c.Built().IsZero() {
+		return 0
+	}
+	return c.Built().Unix()
+}
+
+func unixTime(s int64) time.Time {
+	if s <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0)
 }
 
 // Receive acts on every relay addressed to this host and keeps the rest to carry on; one already acted on does nothing again. It
