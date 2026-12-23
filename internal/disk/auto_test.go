@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/project-kikkuli/yamnaya/internal/proc"
 )
 
 func TestAnAimReplacesTheTargetForWhatIsNeeded(t *testing.T) {
@@ -76,60 +78,102 @@ func TestDockerDeadDataGoesOnlyFromARunningDocker(t *testing.T) {
 	}
 }
 
-func TestAndroidDevicesGoOnlyWhenNothingRunsOrNamesThem(t *testing.T) {
+func TestAndroidDevicesGoOnlyWhenNoProcessUsesThemAndNoLiveWorkReferencesThem(t *testing.T) {
 	old := 8 * 24 * time.Hour
 	for _, c := range []struct {
 		name     string
 		age      time.Duration
-		held     bool
+		held     string
+		mapped   string
 		args     []string
-		named    bool
+		ref      string
+		linked   bool
+		linkHome bool
 		device   bool
 		snapshot bool
 		kept     string
 	}{
-		{"unused for over a week", old, false, nil, false, false, false, ""},
-		{"used this week", time.Hour, false, nil, false, true, false, "used within"},
-		{"an emulator holds its files", old, true, nil, false, true, true, "an emulator runs it"},
-		{"an emulator started with -avd", old, false, []string{"qemu-system-aarch64", "-avd", "demo_device"}, false, true, true, "an emulator runs it"},
-		{"an emulator started with @name", old, false, []string{"emulator", "@demo_device"}, false, true, true, "an emulator runs it"},
-		{"another device runs", old, false, []string{"emulator", "-avd", "demo_device_2"}, false, false, false, ""},
-		{"a live session names it", old, false, nil, true, true, true, "a live session names it"},
+		{name: "unused for over a week", age: old},
+		{name: "used this week", age: time.Hour, device: true, kept: "used within"},
+		{name: "a process holds its disk open", age: old, held: "userdata-qemu.img", device: true, snapshot: true,
+			kept: "in use: a process works in DEV/userdata-qemu.img"},
+		{name: "a process maps its snapshot", age: time.Hour, mapped: "snapshots/warm_start/ram.bin", device: true, snapshot: true,
+			kept: "in use: process 41 (qemu-system-x86_64) maps DEV/snapshots/warm_start/ram.bin"},
+		{name: "qemu started with -avd", age: old, args: []string{"/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64", "-avd", "demo_device"}, device: true, snapshot: true,
+			kept: "in use: process 41 (qemu-system-x86_64) runs it as -avd demo_device"},
+		{name: "an emulator started with @name", age: old, args: []string{"emulator", "@demo_device"}, device: true, snapshot: true,
+			kept: "in use: process 41 (emulator) runs it as @demo_device"},
+		{name: "another device runs", age: old, args: []string{"emulator", "-avd", "demo_device_2"}},
+		{name: "a process holds it through the real path of a linked home", age: time.Hour, linkHome: true, held: "snapshots/warm_start/ram.bin", device: true, snapshot: true,
+			kept: "in use: a process works in"},
+		{name: "live work references a snapshot", age: old, ref: "warm_start", device: true, snapshot: true,
+			kept: "referenced: live session k1 (042d083b) names warm_start in its prompt"},
+		{name: "live work references the device's directory", age: time.Hour, ref: "DEV", device: true, snapshot: true, kept: "referenced: "},
+		{name: "its snapshot is hard-linked elsewhere", age: time.Hour, linked: true, device: true, snapshot: true, kept: "used within"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			home := t.TempDir()
+			root := t.TempDir()
+			home := filepath.Join(root, "home")
+			os.MkdirAll(home, 0o755)
 			avds := filepath.Join(home, ".android", "avd")
+			real := avds
+			if c.linkHome {
+				real = filepath.Join(root, "elsewhere", "avd")
+				os.MkdirAll(real, 0o755)
+				os.MkdirAll(filepath.Dir(avds), 0o755)
+				os.Symlink(real, avds)
+			}
 			dev := filepath.Join(avds, "demo_device.avd")
-			snap := filepath.Join(dev, "snapshots", "default_boot")
+			snap := filepath.Join(dev, "snapshots", "warm_start")
 			os.MkdirAll(snap, 0o755)
 			os.WriteFile(filepath.Join(snap, "ram.bin"), make([]byte, 4096), 0o644)
 			os.WriteFile(filepath.Join(dev, "userdata-qemu.img"), make([]byte, 4096), 0o644)
 			os.WriteFile(filepath.Join(avds, "demo_device.ini"), []byte("path="+dev), 0o644)
+			if c.linked {
+				os.Link(filepath.Join(snap, "ram.bin"), filepath.Join(root, "backup-ram.bin"))
+			}
 			at := time.Now().Add(-c.age)
 			for _, p := range []string{filepath.Join(snap, "ram.bin"), snap, filepath.Join(dev, "snapshots"), filepath.Join(dev, "userdata-qemu.img"), dev} {
 				os.Chtimes(p, at, at)
 			}
-			var held []string
-			if c.held {
-				held = []string{filepath.Join(dev, "userdata-qemu.img")}
+			under := func(rel string) string { return filepath.Join(real, "demo_device.avd", rel) }
+			var held, mapped Holds
+			if c.held != "" {
+				held = holding(under(c.held))
+			}
+			if c.mapped != "" {
+				mapped = mapsOf([]proc.Proc{{PID: 41, Args: []string{"qemu-system-x86_64"}}}, func(int) []string { return []string{"/usr/lib/libc.so.6", under(c.mapped)} })
 			}
 			t.Setenv("ANDROID_AVD_HOME", "")
 			t.Setenv("ANDROID_USER_HOME", "")
 			e := Env{Home: home, Now: time.Now,
-				Holders:  func() (Holds, error) { return holding(held...), nil },
-				Commands: func() ([][]string, error) { return [][]string{{"zsh"}, c.args}, nil },
-				Named:    func(n string) bool { return c.named && n == "demo_device" }}
+				Holders: func() (Holds, error) { return held, nil },
+				Mapped:  func() (Holds, error) { return mapped, nil },
+				Commands: func() ([]proc.Proc, error) {
+					return []proc.Proc{{PID: 7, Args: []string{"zsh"}}, {PID: 41, Args: c.args}}, nil
+				},
+				Named: func(_ context.Context, terms []string) string {
+					want := strings.ReplaceAll(c.ref, "DEV", dev)
+					if c.ref != "" && slices.Contains(terms, want) {
+						return "live session k1 (042d083b) names " + want + " in its prompt"
+					}
+					return ""
+				}}
 			r := androidAVDs(context.Background(), e)
 			if r.Err != nil {
 				t.Fatal(r.Err)
 			}
 			exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
 			if exists(dev) != c.device || exists(snap) != c.snapshot || exists(filepath.Join(avds, "demo_device.ini")) != c.device {
-				t.Fatalf("device kept %v, snapshot kept %v; want %v, %v", exists(dev), exists(snap), c.device, c.snapshot)
+				t.Fatalf("device kept %v, snapshot kept %v; want %v, %v: %+v", exists(dev), exists(snap), c.device, c.snapshot, r.Items)
 			}
-			kept := slices.ContainsFunc(r.Items, func(it Item) bool { return it.Path == dev && strings.Contains(it.Kept, c.kept) && c.kept != "" })
+			want := strings.ReplaceAll(c.kept, "DEV", under(""))
+			kept := slices.ContainsFunc(r.Items, func(it Item) bool { return it.Path == dev && c.kept != "" && strings.Contains(it.Kept, want) })
 			if kept != (c.kept != "") {
 				t.Fatalf("items %+v, want %s kept for %q", r.Items, dev, c.kept)
+			}
+			if c.linked && !slices.ContainsFunc(r.Items, func(it Item) bool { return it.Path == snap && strings.Contains(it.Kept, "has another hard link") }) {
+				t.Fatalf("items %+v, want the hard-linked snapshot kept as freeing nothing", r.Items)
 			}
 			if (!c.device || !c.snapshot) && r.Freed == 0 {
 				t.Fatalf("freed nothing: %+v", r)
@@ -146,7 +190,8 @@ func TestAndroidDevicesStayWhenTheProcessTableCannotBeRead(t *testing.T) {
 	t.Setenv("ANDROID_USER_HOME", "")
 	e := Env{Home: home, Now: func() time.Time { return time.Now().Add(30 * 24 * time.Hour) },
 		Holders:  func() (Holds, error) { return nil, errors.New("no process table") },
-		Commands: func() ([][]string, error) { return nil, nil }}
+		Mapped:   func() (Holds, error) { return nil, nil },
+		Commands: func() ([]proc.Proc, error) { return nil, nil }}
 	if r := androidAVDs(context.Background(), e); !r.Blocked {
 		t.Fatalf("report %+v", r)
 	}

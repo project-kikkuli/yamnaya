@@ -46,3 +46,6 @@ func Files(pid int) []string {
 	}
 	return names
 }
+
+// Mapped are the files a process maps into memory; this platform reports only what Files does.
+func Mapped(int) []string { return nil }

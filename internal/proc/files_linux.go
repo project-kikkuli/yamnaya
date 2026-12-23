@@ -27,3 +27,12 @@ func Files(pid int) []string {
 	}
 	return names
 }
+
+// Mapped are the files a process maps into memory, each once.
+func Mapped(pid int) []string {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "maps"))
+	if err != nil {
+		return nil
+	}
+	return mappedPaths(string(raw))
+}

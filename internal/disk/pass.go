@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/project-kikkuli/yamnaya/internal/proc"
 )
 
 // Report is what one step did: Skipped says why it did nothing, Did what it did or with a dry run would do.
@@ -82,10 +84,12 @@ type Env struct {
 	Running func(name string) bool
 	// Aim, when set, is the free share at which a filesystem has enough, in place of Reached.
 	Aim float64
-	// Commands are every live process's arguments.
-	Commands func() ([][]string, error)
-	// Named reports whether live work names a thing; nil says none does.
-	Named func(name string) bool
+	// Commands are every live process with its arguments.
+	Commands func() ([]proc.Proc, error)
+	// Mapped are the files live processes map into memory, each with what maps it.
+	Mapped func() (Holds, error)
+	// Named is which live work references any of terms, "" when none does; nil says none does.
+	Named func(ctx context.Context, terms []string) string
 }
 
 // Machine fills an Env's unset readers from the real machine.
@@ -109,7 +113,10 @@ func (e Env) Machine() Env {
 		e.Running = Running
 	}
 	if e.Commands == nil {
-		e.Commands = Commands
+		e.Commands = proc.List
+	}
+	if e.Mapped == nil {
+		e.Mapped = Mapped
 	}
 	return e
 }

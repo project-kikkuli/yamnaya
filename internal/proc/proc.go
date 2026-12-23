@@ -110,3 +110,21 @@ func (t Table) Ancestors(pid int) []Proc {
 	}
 	return out
 }
+
+// mappedPaths are the distinct absolute file paths in a /proc/<pid>/maps listing.
+func mappedPaths(maps string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(maps, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		p := strings.TrimSuffix(strings.Join(f[5:], " "), " (deleted)")
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}

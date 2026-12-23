@@ -8,7 +8,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/project-kikkuli/yamnaya/internal/proc"
 )
 
 // AvdIdle is how long an Android virtual device goes unused before an automatic pass removes it whole; its snapshots go sooner.
@@ -104,7 +107,7 @@ func avdHome(e Env) string {
 	return filepath.Join(e.Home, ".android", "avd")
 }
 
-// androidAVDs removes the snapshots of every virtual device no emulator runs and no live work names, and the whole device once it
+// androidAVDs removes the snapshots of every virtual device no process uses and no live work references, and the whole device once it
 // also went AvdIdle unused: a snapshot only spares a cold boot, while a device holds what was installed on it.
 func androidAVDs(ctx context.Context, e Env) Report {
 	home := avdHome(e)
@@ -115,14 +118,17 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	case !e.may(home):
 		return Report{Skipped: "not this ym's devices: " + home}
 	}
-	var held Holds
-	var cmds [][]string
+	var held, mapped Holds
+	var procs []proc.Proc
 	if held, err = e.Holders(); err == nil {
-		cmds, err = e.Commands()
+		if mapped, err = e.Mapped(); err == nil {
+			procs, err = e.Commands()
+		}
 	}
 	if err != nil {
 		return Report{Skipped: "cannot read what processes run: " + err.Error(), Blocked: true}
 	}
+	held = append(held, mapped...)
 	verb := "removed"
 	if e.Dry {
 		verb = "would remove"
@@ -135,16 +141,9 @@ func androidAVDs(ctx context.Context, e Env) Report {
 			continue
 		}
 		dir := filepath.Join(home, d.Name())
-		hold, holding := held.Under(dir)
-		switch {
-		case avdRunning(name, cmds):
-			r.Items = append(r.Items, Item{Path: dir, Kept: "an emulator runs it"})
-			continue
-		case holding:
-			r.Items = append(r.Items, Item{Path: dir, Kept: "an emulator runs it: " + hold.Why})
-			continue
-		case e.Named != nil && e.Named(name):
-			r.Items = append(r.Items, Item{Path: dir, Kept: "a live session names it"})
+		snaps, _ := os.ReadDir(filepath.Join(dir, "snapshots"))
+		if why := avdInUse(ctx, e, name, dir, snaps, held, procs); why != "" {
+			r.Items = append(r.Items, Item{Path: dir, Kept: why})
 			continue
 		}
 		if unchangedSince(dir, cutoff) {
@@ -159,13 +158,16 @@ func androidAVDs(ctx context.Context, e Env) Report {
 				}
 			}
 			r.Freed += size
-			r.Items = append(r.Items, Item{Path: dir, Bytes: size, Rule: fmt.Sprintf("device unused %v, no emulator runs it and no live session names it", AvdIdle)})
+			r.Items = append(r.Items, Item{Path: dir, Bytes: size, Rule: fmt.Sprintf("device unused %v, no process uses it and no live work references it", AvdIdle)})
 			continue
 		}
-		snaps, _ := os.ReadDir(filepath.Join(dir, "snapshots"))
 		for _, s := range snaps {
 			path := filepath.Join(dir, "snapshots", s.Name())
 			size := dirSize(path)
+			if linked := hardLinked(path); linked != "" {
+				r.Items = append(r.Items, Item{Path: path, Bytes: size, Kept: linked + " has another hard link, so removing the snapshot frees nothing"})
+				continue
+			}
 			if !e.Dry {
 				if err := os.RemoveAll(path); err != nil {
 					r.Items = append(r.Items, Item{Path: path, Bytes: size, Kept: "removal failed: " + err.Error()})
@@ -173,7 +175,7 @@ func androidAVDs(ctx context.Context, e Env) Report {
 				}
 			}
 			r.Freed += size
-			r.Items = append(r.Items, Item{Path: path, Bytes: size, Rule: "snapshot of a device no emulator runs and no live session names"})
+			r.Items = append(r.Items, Item{Path: path, Bytes: size, Rule: "snapshot of a device no process uses and no live work references"})
 		}
 		r.Items = append(r.Items, Item{Path: dir, Kept: fmt.Sprintf("used within %v", AvdIdle)})
 	}
@@ -188,14 +190,63 @@ func androidAVDs(ctx context.Context, e Env) Report {
 	return r
 }
 
-// avdRunning reports whether a process names the device to an emulator, as -avd name or @name.
-func avdRunning(name string, cmds [][]string) bool {
-	for _, args := range cmds {
-		for i, a := range args {
-			if a == "@"+name || a == "-avd" && i+1 < len(args) && args[i+1] == name {
-				return true
+// avdInUse is why a device and its snapshots stay, "" when nothing uses them: a process naming the device to an emulator, a process
+// holding open, mapping or naming a file under its directory, or live work referencing its name, directory or a snapshot's name.
+func avdInUse(ctx context.Context, e Env, name, dir string, snaps []os.DirEntry, held Holds, procs []proc.Proc) string {
+	if why := avdRunning(name, procs); why != "" {
+		return "in use: " + why
+	}
+	dirs := []string{dir}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		dirs = append(dirs, real)
+	}
+	for _, d := range dirs {
+		if hold, ok := held.Under(d); ok {
+			return "in use: " + hold.Why
+		}
+	}
+	if e.Named == nil {
+		return ""
+	}
+	terms := append(dirs, name)
+	for _, s := range snaps {
+		terms = append(terms, s.Name())
+	}
+	if why := e.Named(ctx, terms); why != "" {
+		return "referenced: " + why
+	}
+	return ""
+}
+
+// avdRunning is which process names the device to an emulator, as -avd name or @name, whatever its binary; "" when none does.
+func avdRunning(name string, procs []proc.Proc) string {
+	for _, p := range procs {
+		for i, a := range p.Args {
+			switch {
+			case a == "@"+name:
+				return fmt.Sprintf("process %d (%s) runs it as %s", p.PID, p.Command(), a)
+			case a == "-avd" && i+1 < len(p.Args) && p.Args[i+1] == name:
+				return fmt.Sprintf("process %d (%s) runs it as -avd %s", p.PID, p.Command(), name)
 			}
 		}
 	}
-	return false
+	return ""
+}
+
+// hardLinked is the first file under dir that has another hard link, "" when none does.
+func hardLinked(dir string) string {
+	var found string
+	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+				found = path
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
 }

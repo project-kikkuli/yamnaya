@@ -594,7 +594,7 @@ func diskCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Com
 			recs, _ := l.records.All()
 			cfg := readAutoConfig(e.core.StateDir)
 			goals := goalNames(e.core)
-			env.Aim, env.Named = cfg.Free, namedBy(liveNames(recs), goals)
+			env.Aim, env.Named = cfg.Free, liveRefs(recs, goals, home)
 			steps := []disk.Step{l.deadWorktrees(repos, env, cfg.WorktreeIdle, goals), buildOutputs(repos, env, cfg.BuildIdle)}
 			a := autoPass{dir: e.core.StateDir, env: env, steps: append(steps, disk.AutoSteps(env)...)}
 			return a.run(ctx, w)

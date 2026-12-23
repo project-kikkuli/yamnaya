@@ -107,6 +107,25 @@ func holdsOf(procs []proc.Proc, cwd func(int) string, files func(int) []string, 
 	return out
 }
 
+// Mapped are the files every live process maps into memory, as an emulator maps a snapshot's RAM after closing it.
+func Mapped() (Holds, error) {
+	procs, err := proc.List()
+	if err != nil {
+		return nil, err
+	}
+	return mapsOf(procs, proc.Mapped), nil
+}
+
+func mapsOf(procs []proc.Proc, mapped func(int) []string) Holds {
+	var out Holds
+	for _, p := range procs {
+		for _, f := range mapped(p.PID) {
+			out = append(out, Hold{f, fmt.Sprintf("process %d (%s) maps %s", p.PID, p.Command(), f)})
+		}
+	}
+	return out
+}
+
 // TmuxDir is where tmux keeps this user's server sockets.
 func TmuxDir() string {
 	return filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()))

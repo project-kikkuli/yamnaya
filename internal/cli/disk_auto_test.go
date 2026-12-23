@@ -16,6 +16,7 @@ import (
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux"
 	"github.com/project-kikkuli/yamnaya/internal/host/tmux/tmuxtest"
 	"github.com/project-kikkuli/yamnaya/internal/launch"
+	"github.com/project-kikkuli/yamnaya/internal/proc"
 )
 
 // facts is what an automatic pass's summary must say: free space gained, apparent bytes and counts, and the largest freed and refused paths in order.
@@ -144,7 +145,8 @@ func TestAPathAPassFailsToRemoveIsLoggedAsRefusedWithWhy(t *testing.T) {
 				May:      func(p string) bool { return strings.HasPrefix(p, base) },
 				Find:     func(string) string { return "" },
 				Holders:  func() (disk.Holds, error) { return nil, nil },
-				Commands: func() ([][]string, error) { return nil, nil },
+				Commands: func() ([]proc.Proc, error) { return nil, nil },
+				Mapped:   func() (disk.Holds, error) { return nil, nil },
 				Running:  func(string) bool { return false }}
 			steps := slices.DeleteFunc(disk.AutoSteps(e), func(s disk.Step) bool { return s.Name != c.step })
 			dirState := t.TempDir()
@@ -219,29 +221,6 @@ func TestAPassKilledMidwaySaysItStartedSoARestartDoesNotRerunIt(t *testing.T) {
 	}
 	if seen.IsZero() {
 		t.Fatal("the pass had not recorded its start while it ran")
-	}
-}
-
-func TestAThingIsNamedBySessionsOrGoals(t *testing.T) {
-	recs := []launch.Record{{Key: "k1", Prompt: "test on demo_phone"}}
-	goals := func(name string) bool { return name == "demo_tablet" }
-	for name, want := range map[string]bool{"demo_phone": true, "demo_tablet": true, "demo_watch": false} {
-		if got := namedBy(liveNames(recs), goals)(name); got != want {
-			t.Errorf("%s named %v, want %v", name, got, want)
-		}
-	}
-}
-
-func TestALiveSessionNamesWhatItsGoalOrBranchMentions(t *testing.T) {
-	recs := []launch.Record{
-		{Key: "k1", Prompt: "test the login flow on demo_phone", Worktree: launch.Worktree{Branch: "login"}},
-		{Key: "k2", Worktree: launch.Worktree{Branch: "tablet-demo_tablet"}},
-		{Key: "k3", Prompt: "check old_phone", Landed: time.Now()},
-	}
-	for name, want := range map[string]bool{"demo_phone": true, "demo_tablet": true, "old_phone": false, "unknown_device": false} {
-		if got := liveNames(recs)(name); got != want {
-			t.Errorf("%s named %v, want %v", name, got, want)
-		}
 	}
 }
 

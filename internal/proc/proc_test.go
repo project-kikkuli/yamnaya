@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -45,5 +46,21 @@ func TestAncestorsNearestFirstAndStopsOnCycles(t *testing.T) {
 	}
 	if got := table.Ancestors(999); len(got) != 0 {
 		t.Fatalf("missing pid ancestors = %+v", got)
+	}
+}
+
+func TestMappedPathsAreTheDistinctFilesAMapsListingNames(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		maps string
+		want []string
+	}{
+		{"anonymous and special regions", "7f00-7f01 rw-p 00000000 00:00 0\n7ffd-7ffe rw-p 00000000 00:00 0 [stack]\n", nil},
+		{"a file mapped twice", "1-2 r--p 0 fd:01 9 /avd/ram.bin\n3-4 rw-p 0 fd:01 9 /avd/ram.bin\n", []string{"/avd/ram.bin"}},
+		{"a deleted file and a path with a space", "1-2 r--p 0 fd:01 9 /avd/old.bin (deleted)\n3-4 r--p 0 fd:01 8 /my avd/ram.bin\n", []string{"/avd/old.bin", "/my avd/ram.bin"}},
+	} {
+		if got := mappedPaths(c.maps); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

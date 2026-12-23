@@ -312,13 +312,6 @@ func buildOutputs(repos []string, e disk.Env, idle time.Duration) disk.Step {
 	}}
 }
 
-// namedBy reports whether any of names names a thing.
-func namedBy(names ...func(string) bool) func(string) bool {
-	return func(name string) bool {
-		return slices.ContainsFunc(names, func(f func(string) bool) bool { return f(name) })
-	}
-}
-
 // sessionPaths are the worktrees of the sessions ym has not landed, read afresh.
 func (l launcher) sessionPaths() ([]string, error) {
 	recs, err := l.records.All()
@@ -347,17 +340,6 @@ func goalNames(c *core.Core) func(string) bool {
 	}
 }
 
-// liveNames reports whether a session ym has not landed names a thing in its key, branch, goal or prompt.
-func liveNames(recs []launch.Record) func(string) bool {
-	return func(name string) bool {
-		return slices.ContainsFunc(recs, func(rec launch.Record) bool {
-			return !rec.IsLanded() && slices.ContainsFunc([]string{rec.Key, rec.Worktree.Branch, rec.Goal, rec.Prompt, rec.Request}, func(s string) bool {
-				return strings.Contains(s, name)
-			})
-		})
-	}
-}
-
 func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "auto [--on|--off] [--free PCT] [--every DURATION] [--worktree-idle DURATION] [--build-idle DURATION]",
@@ -367,7 +349,7 @@ func diskAutoCmd(with func(runFunc) func(*cobra.Command, []string) error) *cobra
 			"whose HEAD, index and reflog went --worktree-idle untouched, and that no process, tmux pane, live session at, above, below or nesting it, or goal " +
 			"holds, all asked again just before each removal; git-ignored cargo target dirs and terraform providers unchanged for --build-idle and " +
 			"held by no process; Docker's stopped containers, dangling images and build cache; snapshots of Android virtual " +
-			"devices no emulator runs and no live session names, and such devices unused for 7 days; and, while short of --free, the regenerable caches. " +
+			"devices no process uses and no live session or goal references, and such devices unused for 7 days; and, while short of --free, the regenerable caches. " +
 			"Each pass logs what it freed and refused to disk-auto.log in the state dir, sizes as du sees them, and the free space it gained as statfs sees it. " +
 			"ym disk reclaim does more, by hand.",
 		Args: cobra.NoArgs,
