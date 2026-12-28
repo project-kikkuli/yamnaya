@@ -2,7 +2,9 @@ package profile
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -286,7 +288,7 @@ func TestRefreshClaudeFollowsTheCLIsLocksAndKeepsWhatItWroteMeanwhile(t *testing
 	}
 }
 
-func TestKeychainLoginsNeverReachSecuritysArguments(t *testing.T) {
+func TestKeychainLoginsGoInOnStdinWhileTheyFitOneLineAndWholeAsHexPastIt(t *testing.T) {
 	bin := t.TempDir()
 	log := filepath.Join(bin, "log")
 	write(t, filepath.Join(bin, "security"), "#!/bin/sh\necho \"argv: $*\" >> "+log+"\ncat >> "+log+"\n")
@@ -309,8 +311,50 @@ func TestKeychainLoginsNeverReachSecuritysArguments(t *testing.T) {
 	if !strings.Contains(stdin, `-w "{\"claudeAiOauth\":{\"refreshToken\":\"rt-\\\"quoted\\\\secret\"}`) {
 		t.Fatalf("security read %q", stdin[:min(len(stdin), 200)])
 	}
-	if err := s.write([]byte(strings.Repeat("x", keychainLineMax)), true); err == nil {
-		t.Fatal("a login too long for one line went through")
+	os.Remove(log)
+	long := `{"claudeAiOauth":{"refreshToken":"rt"},"mcpOAuth":{"x":"` + strings.Repeat("m", 7200) + `"}}`
+	if err := s.write([]byte(long), true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(log)
+	argv, stdin, _ = strings.Cut(string(got), "\n")
+	want := "argv: add-generic-password -U -a " + keychainAccount() + " -s " + s.service + " -X " + hex.EncodeToString([]byte(long))
+	if argv != want || stdin != "" {
+		t.Fatalf("a login past one line went in as %q, stdin %q", argv[:min(len(argv), 120)], stdin)
+	}
+}
+
+func TestARejectedClaudeRefreshTokenIsReportedOnceAndNotTriedAgain(t *testing.T) {
+	dir := isolated(t)
+	noKeychain(t)
+	now := time.Now()
+	root := filepath.Join(t.TempDir(), "expired")
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant", "error_description": "Invalid refresh token"})
+	}))
+	defer srv.Close()
+	old := ClaudeTokenURL
+	ClaudeTokenURL = srv.URL
+	defer func() { ClaudeTokenURL = old }()
+	claudeLogin(t, root, filepath.Join(root, ".claude.json"), "x", "rt-rejected-"+t.Name(), now.Add(-time.Hour))
+	if err := Add(dir, Profile{Harness: "claude", ID: "expired", Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, false, false} {
+		_, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client())
+		if (err != nil) != want || (want && !errors.Is(err, errClaudeRejected)) {
+			t.Fatalf("cycle %d: %v", i, err)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("the rejected refresh token was sent %d times", asked)
+	}
+	claudeLogin(t, root, filepath.Join(root, ".claude.json"), "x", "rt-signed-in-again-"+t.Name(), now.Add(-time.Hour))
+	if _, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client()); err == nil || asked != 2 {
+		t.Fatalf("a new login was not tried: asked %d, %v", asked, err)
 	}
 }
 

@@ -36,7 +36,7 @@ var keychain = func() string {
 
 const keychainTimeout = 10 * time.Second
 
-// keychainLineMax is the longest line security -i reads whole; it cuts a longer one and stores what it kept.
+// keychainLineMax is the longest line security -i reads whole; it cuts a longer one at 4095 bytes and stores what it kept.
 const keychainLineMax = 4000
 
 func storeOf(p Profile) claudeStore {
@@ -112,17 +112,17 @@ func (s claudeStore) keychainLine(b []byte) string {
 	return fmt.Sprintf("add-generic-password -U -a %s -s %s -w %s\n", quoted(keychainAccount()), quoted(s.service), quoted(string(b)))
 }
 
-// write saves b where read found the login. A keychain login goes in on security's stdin, never in its arguments, where any
-// process could read it.
+// write saves b where read found the login. A keychain login goes in on security's stdin while it fits one line, else in its
+// arguments as hex, as Claude Code writes it; this user's processes can read the item through security anyway.
 func (s claudeStore) write(b []byte, inKeychain bool) error {
 	if !inKeychain {
 		return Write(s.file, b)
 	}
-	line := s.keychainLine(b)
-	if len(line) > keychainLineMax {
-		return fmt.Errorf("keychain %s: the login is too long to write through security's stdin", s.service)
+	if line := s.keychainLine(b); len(line) <= keychainLineMax {
+		_, err := security(line, "-i")
+		return err
 	}
-	_, err := security(line, "-i")
+	_, err := security("", "add-generic-password", "-U", "-a", keychainAccount(), "-s", s.service, "-X", hex.EncodeToString(b))
 	return err
 }
 

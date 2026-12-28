@@ -3,12 +3,14 @@ package profile
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,7 +74,7 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if err != nil || b == nil {
 		return false, err
 	}
-	if _, _, due := claudeDue(b, within, now); !due {
+	if refresh, _, due := claudeDue(b, within, now); !due || claudeRejected.has(refresh) {
 		return false, nil
 	}
 	held := holdLocks()
@@ -80,7 +82,7 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if !s.refreshLocks(held) {
 		return false, nil
 	}
-	b, inKeychain, err := s.read()
+	b, _, err = s.read()
 	if err != nil || b == nil {
 		return false, err
 	}
@@ -88,10 +90,10 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if !due {
 		return false, nil
 	}
-	if inKeychain && len(s.keychainLine(b)) > keychainLineMax-200 {
-		return false, fmt.Errorf("the login is too long to write back through security's stdin, so it is left for Claude Code to refresh")
-	}
 	fresh, err := claudeTokens(client, refresh, scopes)
+	if errors.Is(err, errClaudeRejected) {
+		claudeRejected.add(refresh)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -160,12 +162,37 @@ func claudeTokens(client *http.Client, refresh string, scopes []string) (claudeF
 			Error any `json:"error"`
 		}
 		json.Unmarshal(answer, &e)
+		if resp.StatusCode == http.StatusBadRequest && e.Error == "invalid_grant" {
+			return fresh, fmt.Errorf("%w (token endpoint answered %d: invalid_grant)", errClaudeRejected, resp.StatusCode)
+		}
 		return fresh, fmt.Errorf("token endpoint answered %d: %v", resp.StatusCode, e.Error)
 	}
 	if err := json.Unmarshal(answer, &fresh); err != nil || fresh.Access == "" || fresh.ExpiresIn <= 0 {
 		return fresh, fmt.Errorf("token endpoint answered without an access token")
 	}
 	return fresh, nil
+}
+
+var errClaudeRejected = errors.New("the token endpoint rejected the refresh token, so ym stops refreshing this login until Claude Code signs in again")
+
+// rejectedTokens remembers refresh tokens the token endpoint rejected, by hash, so each is tried and reported once.
+type rejectedTokens struct {
+	mu   sync.Mutex
+	seen map[[32]byte]bool
+}
+
+var claudeRejected = &rejectedTokens{seen: map[[32]byte]bool{}}
+
+func (r *rejectedTokens) add(token string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen[sha256.Sum256([]byte(token))] = true
+}
+
+func (r *rejectedTokens) has(token string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.seen[sha256.Sum256([]byte(token))]
 }
 
 // claudeRequestTimeout keeps a refresh well inside the minute after which Claude Code may take over a refresh lock.
