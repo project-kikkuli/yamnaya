@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/project-kikkuli/yamnaya/internal/core"
 )
 
 func TestParseRemote(t *testing.T) {
@@ -72,5 +74,42 @@ func TestStaleLocksSkipLivePanesAndHeldLocks(t *testing.T) {
 	}
 	if got := staleLocks(dir, map[string]bool{"1": true}); !slices.Equal(got, []string{filepath.Join(dir, "type-2.lock")}) {
 		t.Fatalf("stale locks %v", got)
+	}
+}
+
+func TestRepairForgetsOnlyRelaysToHostsItNeverTradedWith(t *testing.T) {
+	for _, last := range []string{"laptop", "five"} {
+		t.Run(last+" synced last", func(t *testing.T) {
+			t.Setenv("YAMNAYA_STATE_DIR", t.TempDir())
+			path, err := core.DefaultStorePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := core.OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := &core.Core{Store: st}
+			for _, from := range []string{"laptop", "five", last} {
+				if _, err := k.ServeSync(core.RelaySync{As: "three", From: from, Peers: []string{"four"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, dest := range []string{"laptop", "five", "four", "gone"} {
+				if err := k.Relay(dest, core.RelayYM, struct{}{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.Close()
+			relays, err := localProbes{}.Relays()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range relays {
+				if r.Forgotten != (r.Dest == "gone") {
+					t.Errorf("relay to %s forgotten %v", r.Dest, r.Forgotten)
+				}
+			}
+		})
 	}
 }

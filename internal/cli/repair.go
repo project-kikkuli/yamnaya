@@ -365,8 +365,10 @@ func (localProbes) Relays() ([]repair.Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	self, _ := st.RelaySelf()
-	reach := append(slices.Clone(self.Peers), self.Courier)
+	reach, err := st.TradedHosts()
+	if err != nil {
+		return nil, err
+	}
 	for _, h := range hosts {
 		reach = append(reach, h.Name)
 	}

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +173,45 @@ func TestAHostRoutesToEveryHostThatDialsInWhicheverCarriedItLast(t *testing.T) {
 				if got, err := f.b.core.Store.RouteHost(ref); err != nil || got != want {
 					t.Errorf("b routes %s to %q, %v", ref, got, err)
 				}
+			}
+		})
+	}
+}
+
+func TestRefsNamingAHostThatDialedInRouteThereWhicheverHostSyncedLast(t *testing.T) {
+	for _, last := range []string{"laptop", "five"} {
+		t.Run(last+" synced last", func(t *testing.T) {
+			w := newOrgWorld(t)
+			for _, from := range []string{"laptop", "five"} {
+				if from == last {
+					continue
+				}
+				if _, err := w.core.ServeSync(RelaySync{As: "three", From: from, Peers: []string{"four"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := w.core.ServeSync(RelaySync{As: "three", From: last, Peers: []string{"four"}}); err != nil {
+				t.Fatal(err)
+			}
+			if host, rest, ok := w.core.RemoteRef("laptop/abc"); !ok || host != "laptop" || rest != "abc" {
+				t.Errorf("RemoteRef laptop/abc = %q %q %v", host, rest, ok)
+			}
+			if r := w.core.ParseItemRef("laptop/G4"); r.Host != "laptop" || r.ID != "G4" {
+				t.Errorf("ParseItemRef laptop/G4 = %+v", r)
+			}
+			if _, err := w.core.RunOrRelay("laptop", "kill", "abc"); err != nil {
+				t.Errorf("kill on laptop: %v", err)
+			}
+			if _, err := w.core.RunOrRelay("gone", "kill", "abc"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("kill on a host never traded with: %v", err)
+			}
+			hosts, err := w.core.Store.TradedHosts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(hosts)
+			if !slices.Equal(hosts, []string{"five", "four", "laptop"}) {
+				t.Errorf("traded hosts %v", hosts)
 			}
 		})
 	}

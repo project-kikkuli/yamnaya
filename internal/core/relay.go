@@ -523,16 +523,13 @@ func (c *Core) Relay(dest, kind string, body any) error {
 	return err
 }
 
-// peerHosts are hosts this one routes to only through relays: the host that carries its relays and the hosts that one reaches.
+// peerHosts are hosts this one routes to only through relays, as TradedHosts names them.
 func (c *Core) peerHosts() []string {
 	if c.Store == nil {
 		return nil
 	}
-	r, err := c.Store.RelaySelf()
-	if err != nil || r.Courier == "" {
-		return nil
-	}
-	return append([]string{r.Courier}, r.Peers...)
+	hosts, _ := c.Store.TradedHosts()
+	return hosts
 }
 
 // outgoing is every pending relay with its origin named, as another host receives it.

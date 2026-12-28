@@ -221,12 +221,12 @@ func (s *Store) TextNicknames() (map[string]string, error) {
 	for _, h := range known {
 		hosts = append(hosts, h.Name)
 	}
-	traded, err := s.dialedHosts()
+	traded, err := s.TradedHosts()
 	if err != nil {
 		return nil, err
 	}
 	if r, err := s.RelaySelf(); err == nil {
-		traded = append(append(traded, r.Name, r.Courier), r.Peers...)
+		traded = append(traded, r.Name)
 	}
 	for _, h := range traded {
 		if h != "" && !slices.Contains(hosts, h) {
@@ -236,7 +236,26 @@ func (s *Store) TextNicknames() (map[string]string, error) {
 	return Nicknames(hosts, set), nil
 }
 
-// dialedHosts are the hosts that synced relays with this one, such as a laptop no host reaches.
+// TradedHosts are the hosts this one trades relays with, whichever carried its relays last: the courier, the hosts it reaches and
+// every host that synced relays with this one, such as a laptop no host reaches.
+func (s *Store) TradedHosts() ([]string, error) {
+	r, err := s.RelaySelf()
+	if err != nil {
+		return nil, err
+	}
+	dialed, err := s.dialedHosts()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, h := range append(append([]string{r.Courier}, r.Peers...), dialed...) {
+		if h != "" && h != r.Name && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) dialedHosts() ([]string, error) {
 	rows, err := s.db.Query(`SELECT host FROM ym_host_versions WHERE seen > 0 ORDER BY host`)
 	if err != nil {
