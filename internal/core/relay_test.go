@@ -1038,3 +1038,67 @@ func TestWorkStartedOnTheOwnersHostLeavesItCarryingItsOwnRelays(t *testing.T) {
 		}
 	}
 }
+
+func TestARelayHandedBackToAHostThatPassedItOnStillReachesItsHostOnce(t *testing.T) {
+	type step struct {
+		host    string
+		reaches []string
+	}
+	for _, tc := range []struct {
+		name  string
+		hosts []string
+		steps []step
+	}{
+		{
+			name:  "the origin's carrier hands it back to the origin, which reaches its host",
+			hosts: []string{"o", "c", "d"},
+			steps: []step{{"c", []string{"o"}}, {"o", []string{"c", "d"}}},
+		},
+		{
+			name:  "two carriers hand it to each other before its host dials one of them",
+			hosts: []string{"o", "a", "b", "d"},
+			steps: []step{{"a", []string{"o"}}, {"b", []string{"a"}}, {"a", []string{"b"}}, {"d", []string{"a", "b"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			net := &hostNet{hosts: map[string]*orgWorld{}, down: map[string]bool{}}
+			for _, name := range tc.hosts {
+				w := newOrgWorld(t)
+				if err := w.core.Store.setRelaySelf(RelaySelf{Name: name}); err != nil {
+					t.Fatal(err)
+				}
+				net.hosts[name] = w
+			}
+			ran := 0
+			net.hosts["d"].core.RunSelf = func(args ...string) (string, error) {
+				ran++
+				return "", nil
+			}
+			if err := net.hosts["o"].core.Relay("d", RelayYM, relayYM{Args: []string{"goal", "report", "a1"}}); err != nil {
+				t.Fatal(err)
+			}
+			run := func() {
+				for _, s := range tc.steps {
+					if err := net.hosts[s.host].core.SyncRelays(s.reaches, net); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			run()
+			if ran != 1 {
+				t.Fatalf("d ran the relayed report %d times, want once", ran)
+			}
+			for range 3 {
+				run()
+			}
+			if ran != 1 {
+				t.Errorf("d ran the relayed report %d times after more cycles, want once", ran)
+			}
+			for _, name := range tc.hosts {
+				if pending, err := net.hosts[name].core.Store.PendingRelays(); err != nil || len(pending) != 0 {
+					t.Errorf("%s still holds %d relays (%v) after d acted", name, len(pending), err)
+				}
+			}
+		})
+	}
+}

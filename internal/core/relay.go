@@ -252,6 +252,21 @@ func (s *Store) addRelay(r Relay) (Relay, bool, error) {
 	return r, true, err
 }
 
+// holdRelay keeps r, which another host handed here, to carry on. A copy this host passed on before is taken back, since the
+// sender drops its own once this host holds it.
+func (s *Store) holdRelay(self string, r Relay) error {
+	if r.Origin == self {
+		_, err := s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = '' AND seq = ?`, r.OriginSeq)
+		return err
+	}
+	_, added, err := s.addRelay(Relay{Origin: r.Origin, OriginSeq: r.OriginSeq, Dest: r.Dest, Kind: r.Kind, Body: r.Body, Created: r.Created})
+	if err != nil || added {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = ? AND origin_seq = ?`, r.Origin, r.OriginSeq)
+	return err
+}
+
 // PendingRelays lists the relays no host has confirmed carrying yet, oldest first.
 func (s *Store) PendingRelays() ([]Relay, error) {
 	rows, err := s.db.Query(`SELECT seq, origin, origin_seq, dest, kind, body, created, last_error, refusals, refused_since FROM ym_relay WHERE delivered IS NULL ORDER BY seq`)
@@ -566,8 +581,11 @@ func (c *Core) ServeSync(req RelaySync) (RelayReply, error) {
 		if err := c.Store.setRelaySelf(RelaySelf{Name: req.As, Courier: courier, Peers: req.Peers, At: c.now()}); err != nil {
 			return RelayReply{}, err
 		}
-		if err := c.Store.SeeVersion(req.From, req.Version, unixTime(req.Built), c.now()); err != nil {
-			return RelayReply{}, err
+		// A sync that only starts work names no build.
+		if req.Start == nil {
+			if err := c.Store.SeeVersion(req.From, req.Version, unixTime(req.Built), c.now()); err != nil {
+				return RelayReply{}, err
+			}
 		}
 	}
 	if req.From != "" {
@@ -774,11 +792,8 @@ func (c *Core) Receive(entries []Relay) (failed, done []RelayRef, err error) {
 	var berr error
 	loaded := false
 	for _, r := range entries {
-		if r.Origin == self {
-			continue
-		}
-		if r.Dest != self {
-			if _, _, err := c.Store.addRelay(Relay{Origin: r.Origin, OriginSeq: r.OriginSeq, Dest: r.Dest, Kind: r.Kind, Body: r.Body, Created: r.Created}); err != nil {
+		if r.Origin == self || r.Dest != self {
+			if err := c.Store.holdRelay(self, r); err != nil {
 				errs, failed = append(errs, err), append(failed, refused(r, err))
 			}
 			continue
