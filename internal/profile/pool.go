@@ -411,7 +411,9 @@ func takeClaudeLogin(p Profile, l PooledLogin) error {
 	}
 	doc := map[string]json.RawMessage{}
 	if old != nil {
-		json.Unmarshal(old, &doc)
+		if err := json.Unmarshal(old, &doc); err != nil {
+			return fmt.Errorf("claude/%s: the stored login does not read as JSON, so ym leaves it as it is rather than drop the MCP logins in it: %w", p.ID, err)
+		}
 	}
 	doc["claudeAiOauth"] = sent["claudeAiOauth"]
 	out, err := json.Marshal(doc)

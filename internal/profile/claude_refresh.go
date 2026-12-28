@@ -90,13 +90,19 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if !due {
 		return false, nil
 	}
-	fresh, err := claudeTokens(client, refresh, scopes)
-	if errors.Is(err, errClaudeRejected) {
-		claudeRejected.add(refresh)
+	got, ok := claudeUnwritten.get(s, refresh)
+	if !ok {
+		fresh, err := claudeTokens(client, refresh, scopes)
+		if errors.Is(err, errClaudeRejected) {
+			claudeRejected.add(refresh)
+		}
+		if err != nil {
+			return false, err
+		}
+		got = unwritten{fresh: fresh, at: time.Now()}
+		claudeUnwritten.put(s, refresh, got)
 	}
-	if err != nil {
-		return false, err
-	}
+	fresh, at := got.fresh, got.at
 	lock, ok := s.writeLock(held)
 	if !ok || !held.intact() {
 		return false, fmt.Errorf("refreshed, but could not hold Claude Code's locks to write the login back")
@@ -110,7 +116,6 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if !ok {
 		return false, fmt.Errorf("refreshed, but the stored login is no longer readable")
 	}
-	at := time.Now()
 	oauth["accessToken"], _ = json.Marshal(fresh.Access)
 	if fresh.Refresh != "" {
 		oauth["refreshToken"], _ = json.Marshal(fresh.Refresh)
@@ -127,7 +132,49 @@ func refreshClaudeStore(s claudeStore, within time.Duration, now time.Time, clie
 	if err != nil {
 		return false, err
 	}
-	return true, s.write(out, inKeychain)
+	if err := s.write(out, inKeychain); err != nil {
+		return false, fmt.Errorf("refreshed, but writing the login back failed, so the store still holds the refresh token the endpoint just replaced; ym keeps the new tokens and writes them on its next refresh: %w", err)
+	}
+	claudeUnwritten.drop(s, refresh)
+	return true, nil
+}
+
+// unwritten is a refresh the token endpoint answered that ym has not yet written to the store, so the next cycle writes it
+// instead of sending a refresh token the endpoint already replaced.
+type unwritten struct {
+	fresh claudeFresh
+	at    time.Time
+}
+
+type unwrittenTokens struct {
+	mu   sync.Mutex
+	held map[string]unwritten
+}
+
+var claudeUnwritten = &unwrittenTokens{held: map[string]unwritten{}}
+
+func unwrittenKey(s claudeStore, refresh string) string {
+	sum := sha256.Sum256([]byte(refresh))
+	return s.service + "\x00" + s.file + "\x00" + string(sum[:])
+}
+
+func (u *unwrittenTokens) get(s claudeStore, refresh string) (unwritten, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	got, ok := u.held[unwrittenKey(s, refresh)]
+	return got, ok
+}
+
+func (u *unwrittenTokens) put(s claudeStore, refresh string, got unwritten) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.held[unwrittenKey(s, refresh)] = got
+}
+
+func (u *unwrittenTokens) drop(s claudeStore, refresh string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.held, unwrittenKey(s, refresh))
 }
 
 type claudeFresh struct {

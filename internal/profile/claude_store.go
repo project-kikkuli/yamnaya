@@ -94,7 +94,7 @@ func security(stdin string, args ...string) ([]byte, error) {
 func (s claudeStore) read() ([]byte, bool, error) {
 	if keychain != "" {
 		if out, err := security("", "find-generic-password", "-a", keychainAccount(), "-s", s.service, "-w"); err == nil {
-			return bytes.TrimSpace(out), true, nil
+			return unhexed(bytes.TrimSpace(out)), true, nil
 		}
 	}
 	b, err := os.ReadFile(s.file)
@@ -102,6 +102,19 @@ func (s claudeStore) read() ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	return b, false, err
+}
+
+// unhexed undoes find-generic-password -w, which prints a value holding any byte isprint refuses as lowercase hex, two digits a
+// byte; a login is JSON, which never reads as hex.
+func unhexed(out []byte) []byte {
+	if len(out) == 0 || len(out)%2 != 0 || bytes.ContainsFunc(out, func(r rune) bool { return !strings.ContainsRune("0123456789abcdef", r) }) {
+		return out
+	}
+	b, err := hex.DecodeString(string(out))
+	if err != nil {
+		return out
+	}
+	return b
 }
 
 func quoted(s string) string {

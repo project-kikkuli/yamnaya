@@ -520,3 +520,91 @@ func TestALoginOnTheOwnersDefaultMovesNoHostOffTheAccountItRan(t *testing.T) {
 		t.Fatalf("host default moved to %q with the owner's login", def.Account)
 	}
 }
+
+// fakeKeychain stands in for security: find-generic-password prints the file item as it is, and any other call fails while the
+// file fail exists, else appends its arguments and stdin to the file log.
+func fakeKeychain(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "security"), fmt.Sprintf(`#!/bin/sh
+case "$1" in
+find-generic-password) cat %[1]s/item;;
+*) [ -e %[1]s/fail ] && { echo "write refused" >&2; exit 1; }; echo "argv: $*" >> %[1]s/log; cat >> %[1]s/log;;
+esac
+`, bin))
+	if err := os.Chmod(filepath.Join(bin, "security"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := keychain
+	keychain = filepath.Join(bin, "security")
+	t.Cleanup(func() { keychain = old })
+	return bin
+}
+
+func TestTakingALoginKeepsTheMCPLoginsHoweverSecurityPrintsTheItemAndLeavesAnItemItCannotRead(t *testing.T) {
+	stored := `{"claudeAiOauth":{"refreshToken":"rt-old"},"mcpOAuth":{"box":"mcp-secret-é"}}`
+	for _, c := range []struct {
+		name, printed string
+		kept          bool
+	}{
+		{"printable", `{"claudeAiOauth":{"refreshToken":"rt-old"},"mcpOAuth":{"box":"mcp-secret"}}`, true},
+		{"hex for a non-ASCII byte", hex.EncodeToString([]byte(stored)), true},
+		{"hex for a newline", hex.EncodeToString([]byte(strings.Replace(stored, ",", ",\n", 1))), true},
+		{"not JSON", `{"claudeAiOauth":`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := fakeKeychain(t)
+			write(t, filepath.Join(bin, "item"), c.printed+"\n")
+			root := t.TempDir()
+			p := Profile{Harness: "claude", ID: "work", Root: root}
+			l := PooledLogin{Harness: "claude", ID: "work", Auth: json.RawMessage(`{"claudeAiOauth":{"refreshToken":"rt-new"}}`), Account: json.RawMessage(`{"accountUuid":"u"}`)}
+			err := takeClaudeLogin(p, l)
+			got, _ := os.ReadFile(filepath.Join(bin, "log"))
+			if !c.kept {
+				if err == nil || len(got) != 0 {
+					t.Fatalf("an unreadable item was rewritten as %q: %v", got, err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(string(got), "rt-new") || !strings.Contains(string(got), "mcp-secret") {
+				t.Fatalf("the item was rewritten as %q: %v", got, err)
+			}
+		})
+	}
+}
+
+func TestARefreshWhoseWriteFailedIsWrittenNextCycleWithoutRefreshingAgain(t *testing.T) {
+	dir := isolated(t)
+	bin := fakeKeychain(t)
+	now := time.Now()
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "at-new", "refresh_token": "rt-rotated-" + t.Name(), "expires_in": 28800})
+	}))
+	defer srv.Close()
+	old := ClaudeTokenURL
+	ClaudeTokenURL = srv.URL
+	defer func() { ClaudeTokenURL = old }()
+	write(t, filepath.Join(bin, "item"), fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt-%s","expiresAt":%d},"mcpOAuth":{"box":"mcp-secret"}}`, t.Name(), now.Add(time.Hour).UnixMilli()))
+	if err := Add(dir, Profile{Harness: "claude", ID: "mac", Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		fail    bool
+		written bool
+	}{{true, false}, {true, false}, {false, true}} {
+		os.Remove(filepath.Join(bin, "fail"))
+		if c.fail {
+			write(t, filepath.Join(bin, "fail"), "")
+		}
+		ids, err := RefreshClaude(dir, 6*time.Hour, now, srv.Client())
+		if (err == nil) != c.written || (len(ids) == 1) != c.written {
+			t.Fatalf("cycle %d: refreshed %v: %v", i, ids, err)
+		}
+	}
+	got, _ := os.ReadFile(filepath.Join(bin, "log"))
+	if asked != 1 || !strings.Contains(string(got), "rt-rotated-"+t.Name()) || !strings.Contains(string(got), "mcp-secret") {
+		t.Fatalf("asked the endpoint %d times; wrote %q", asked, got)
+	}
+}
