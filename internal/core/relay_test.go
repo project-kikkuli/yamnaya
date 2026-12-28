@@ -1102,3 +1102,79 @@ func TestARelayHandedBackToAHostThatPassedItOnStillReachesItsHostOnce(t *testing
 		})
 	}
 }
+
+func TestACopyHandedBackKeepsAHostsDroppedRelayDroppedAndAPassedOnOneCarried(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		settle  func(t *testing.T, net *hostNet)
+		wantRan int
+	}{
+		{
+			name: "the owner dropped a's copy",
+			settle: func(t *testing.T, net *hostNet) {
+				pending, err := net.hosts["a"].core.Store.PendingRelays()
+				if err != nil || len(pending) != 1 {
+					t.Fatalf("a holds %d relays (%v), want 1", len(pending), err)
+				}
+				if ok, err := net.hosts["a"].core.Store.DropRelay(pending[0].Seq); err != nil || !ok {
+					t.Fatalf("drop: %v %v", ok, err)
+				}
+			},
+			wantRan: 0,
+		},
+		{
+			name: "a passed its copy on to b",
+			settle: func(t *testing.T, net *hostNet) {
+				if err := net.hosts["b"].core.SyncRelays([]string{"a"}, net); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantRan: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			net := &hostNet{hosts: map[string]*orgWorld{}, down: map[string]bool{}}
+			for _, name := range []string{"o", "a", "b", "d"} {
+				w := newOrgWorld(t)
+				if err := w.core.Store.setRelaySelf(RelaySelf{Name: name}); err != nil {
+					t.Fatal(err)
+				}
+				net.hosts[name] = w
+			}
+			ran := 0
+			net.hosts["d"].core.RunSelf = func(args ...string) (string, error) {
+				ran++
+				return "", nil
+			}
+			if err := net.hosts["o"].core.Relay("d", RelayYM, relayYM{Args: []string{"goal", "report", "a1"}}); err != nil {
+				t.Fatal(err)
+			}
+			sync := func(host string, reaches ...string) {
+				if err := net.hosts[host].core.SyncRelays(reaches, net); err != nil {
+					t.Fatal(err)
+				}
+			}
+			net.loseAcks = 1
+			if err := net.hosts["a"].core.SyncRelays([]string{"o"}, net); !errors.Is(err, ErrUnreachable) {
+				t.Fatalf("a's ack to o went through: %v", err)
+			}
+			tc.settle(t, net)
+			sync("b", "o")
+			sync("a", "b")
+			for range 3 {
+				sync("d", "a", "b")
+				sync("a", "b", "o")
+				sync("b", "a", "o")
+				sync("o", "d")
+			}
+			if ran != tc.wantRan {
+				t.Errorf("d ran the relayed report %d times, want %d", ran, tc.wantRan)
+			}
+			for _, name := range []string{"o", "a", "b", "d"} {
+				if pending, err := net.hosts[name].core.Store.PendingRelays(); err != nil || len(pending) != 0 {
+					t.Errorf("%s still holds %d relays (%v)", name, len(pending), err)
+				}
+			}
+		})
+	}
+}

@@ -253,17 +253,17 @@ func (s *Store) addRelay(r Relay) (Relay, bool, error) {
 }
 
 // holdRelay keeps r, which another host handed here, to carry on. A copy this host passed on before is taken back, since the
-// sender drops its own once this host holds it.
+// sender drops its own once this host holds it; one dropped here, or whose outcome was told, stays settled.
 func (s *Store) holdRelay(self string, r Relay) error {
 	if r.Origin == self {
-		_, err := s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = '' AND seq = ?`, r.OriginSeq)
+		_, err := s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = '' AND seq = ? AND reported = 0`, r.OriginSeq)
 		return err
 	}
 	_, added, err := s.addRelay(Relay{Origin: r.Origin, OriginSeq: r.OriginSeq, Dest: r.Dest, Kind: r.Kind, Body: r.Body, Created: r.Created})
 	if err != nil || added {
 		return err
 	}
-	_, err = s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = ? AND origin_seq = ?`, r.Origin, r.OriginSeq)
+	_, err = s.db.Exec(`UPDATE ym_relay SET delivered = NULL WHERE origin = ? AND origin_seq = ? AND reported = 0`, r.Origin, r.OriginSeq)
 	return err
 }
 
