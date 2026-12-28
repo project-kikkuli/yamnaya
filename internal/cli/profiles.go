@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/project-kikkuli/yamnaya/internal/core"
@@ -186,6 +187,13 @@ func recordClaude(rec launch.Record) *claude.Adapter {
 	}
 	return a
 }
+
+var recordCodexes = struct {
+	sync.Mutex
+	byRoot map[string]*codex.Adapter
+}{byRoot: map[string]*codex.Adapter{}}
+
+// recordCodex shares one adapter per home, since each adapter keeps its state database open.
 func recordCodex(rec launch.Record) *codex.Adapter {
 	a := codex.New()
 	if rec.ConfigRoot != "" {
@@ -195,6 +203,13 @@ func recordCodex(rec launch.Record) *codex.Adapter {
 			a.StateHome = rec.ConfigRoot
 		}
 	}
+	recordCodexes.Lock()
+	defer recordCodexes.Unlock()
+	key := a.Home + "\x00" + a.StateHome
+	if shared := recordCodexes.byRoot[key]; shared != nil {
+		return shared
+	}
+	recordCodexes.byRoot[key] = a
 	return a
 }
 func scopedArgv(rec launch.Record, args []string) []string {
