@@ -146,3 +146,32 @@ func TestWorkSentToTheOwnersHostStartsThereAndReportsBack(t *testing.T) {
 		t.Fatalf("a host ym owner-host made the owner's routes owner to %q", got)
 	}
 }
+
+func TestAHostRoutesToEveryHostThatDialsInWhicheverCarriedItLast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// cAfter has c sync b after a did, as a second host dialing in does.
+		cAfter bool
+	}{
+		{name: "the host that dialed in last"},
+		{name: "a host that dialed in before another", cAfter: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFleet(t)
+			if tc.cAfter {
+				if err := f.c.core.SyncRelays([]string{"b"}, f.net); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, ref := range []string{"a", "c"} {
+				want := ref
+				if ref == "c" && !tc.cAfter {
+					continue
+				}
+				if got, err := f.b.core.Store.RouteHost(ref); err != nil || got != want {
+					t.Errorf("b routes %s to %q, %v", ref, got, err)
+				}
+			}
+		})
+	}
+}

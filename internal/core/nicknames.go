@@ -206,7 +206,8 @@ func (s *Store) RenameHost(host, nick string) (string, error) {
 	return nick, err
 }
 
-// TextNicknames names, by nickname, every host this one knows: those ym remote reached, itself and the hosts its relays reach.
+// TextNicknames names, by nickname, every host this one knows: those ym remote reached, itself, the hosts its relays reach and
+// those that dial in to trade relays.
 func (s *Store) TextNicknames() (map[string]string, error) {
 	known, err := s.KnownHosts()
 	if err != nil {
@@ -220,14 +221,37 @@ func (s *Store) TextNicknames() (map[string]string, error) {
 	for _, h := range known {
 		hosts = append(hosts, h.Name)
 	}
+	traded, err := s.dialedHosts()
+	if err != nil {
+		return nil, err
+	}
 	if r, err := s.RelaySelf(); err == nil {
-		for _, h := range append([]string{r.Name, r.Courier}, r.Peers...) {
-			if h != "" && !slices.Contains(hosts, h) {
-				hosts = append(hosts, h)
-			}
+		traded = append(append(traded, r.Name, r.Courier), r.Peers...)
+	}
+	for _, h := range traded {
+		if h != "" && !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
 		}
 	}
 	return Nicknames(hosts, set), nil
+}
+
+// dialedHosts are the hosts that synced relays with this one, such as a laptop no host reaches.
+func (s *Store) dialedHosts() ([]string, error) {
+	rows, err := s.db.Query(`SELECT host FROM ym_host_versions WHERE seen > 0 ORDER BY host`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // Nicked is text with each host it names written as @nickname, as in @box/goal5.

@@ -1,9 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 	"time"
 
@@ -55,12 +55,10 @@ func ownerTarget(c *core.Core, ref string) (string, error) {
 	if host, err := c.Store.ResolveHost(ref); err == nil {
 		return host, nil
 	}
-	self, err := c.Store.RelaySelf()
-	if err != nil {
+	if host, err := c.Store.RouteHost(ref); err == nil {
+		return host, nil
+	} else if !errors.Is(err, core.ErrNotFound) {
 		return "", err
-	}
-	if ref == self.Courier || slices.Contains(self.Peers, ref) {
-		return ref, nil
 	}
 	return "", fmt.Errorf("ym trades no relays with %s: run ym remote %s once from here, or name a host that carries this one's relays", ref, ref)
 }
