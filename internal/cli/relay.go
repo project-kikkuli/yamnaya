@@ -198,9 +198,9 @@ type buildPush struct {
 
 var pushes = &buildPush{running: map[string]bool{}, push: pushBuild, again: 10 * time.Minute}
 
-// check pushes this host's build to each of hosts that last reported a build from an older commit, except the host carrying this
-// one's relays, whose own build this host runs. A host whose build does not say when its commit was made is never pushed to, so
-// carriers on different builds never undo each other.
+// check pushes this host's build to each of hosts that last reported a build from an older commit, or one that does not say when
+// its commit was made, except the host carrying this one's relays, whose own build this host runs. A host whose own build does not
+// say when its commit was made pushes to none, so carriers on different builds never undo each other.
 func (p *buildPush) check(c *core.Core, hosts []string) error {
 	versions, err := c.Store.HostVersions()
 	if err != nil {
@@ -213,7 +213,7 @@ func (p *buildPush) check(c *core.Core, hosts []string) error {
 	}
 	for _, h := range hosts {
 		v, ok := versions[h]
-		if !ok || v.Seen.IsZero() || v.Version == mine || h == self.Courier || built.IsZero() || v.Built.IsZero() || !v.Built.Before(built) {
+		if !ok || v.Seen.IsZero() || v.Version == mine || h == self.Courier || built.IsZero() || !v.Built.Before(built) {
 			continue
 		}
 		if v.PushedVersion == mine && time.Since(v.Pushed) < p.again {
